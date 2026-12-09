@@ -426,7 +426,7 @@ function aioNotify(node, rawMsg, level = "error") {
   else if (/positive_conditioning|seedvr2/i.test(msg) && msg !== tr(st, "errNotSeedvr2")) {
     msg = tr(st, "errNotSeedvr2");
   }
-  else if (/mat1 and mat2 shapes|size mismatch|shape .* is invalid|expected all tensors|unet.*clip|missing key|unexpected key|expects conditioning|features.*but got|cliploader/i.test(msg)) {
+  else if (/mat1 and mat2 shapes|size mismatch|shape .* is invalid|expected all tensors|unet.*clip|missing key|unexpected key|expects conditioning|features.*but got|cliploader|could not detect model type|state_dict|invalid shape|channels/i.test(msg)) {
     msg = tr(st, "errTensorShape") + "\n(" + msg.split("\n")[0] + ")";
   }
 
@@ -1686,25 +1686,6 @@ function buildCol3(node, st, lists) {
       return;
     }
 
-    if (!mLow.includes("moss")) {
-      aioNotify(node, tr(cur, "errNotMossModel"), "error");
-      return;
-    }
-
-    if (!cLow.includes("qwen") && !cLow.includes("moss")) {
-      aioNotify(node, tr(cur, "errNotMossClip"), "error");
-      return;
-    }
-
-    if (vLow !== "baked / auto" && !vLow.includes("flux2")) {
-      aioNotify(node, tr(cur, "errNotMossVae"), "error");
-      return;
-    }
-    if (cur.seedvr2On && cur.svrModel && cur.svrModel !== "Auto / None" && !cur.svrModel.toLowerCase().includes("seedvr2")) {
-      aioNotify(node, tr(cur, "errNotSeedvr2"), "error");
-      return;
-    }
-
     if (node._aioToastWrap) node._aioToastWrap.innerHTML = "";
     app.queuePrompt?.(0);
   };
@@ -2077,10 +2058,11 @@ function buildCol4(node, st) {
   upBtn.onclick = async () => {
     const info = node._aioBeforeImgInfo || node._aioLastImgInfo;
     const curSvr = readState(node);
-    if (!curSvr.svrModel || curSvr.svrModel === "Auto / None" || !curSvr.svrModel.toLowerCase().includes("seedvr2")) {
+    if (!curSvr.svrModel || curSvr.svrModel === "Auto / None") {
       aioNotify(node, tr(curSvr, "errNotSeedvr2"), "warn");
       return;
     }
+
     if (!info) {
       const old = upBtn.textContent;
       upBtn.textContent = tr(readState(node), "noPhoto");
