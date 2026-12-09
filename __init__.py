@@ -982,12 +982,6 @@ class AllInOneStudio:
 
         if not model_name:
             raise ValueError("Выберите модель в левой колонке MossImage(AIO)!")
-        if "moss" not in model_name.lower():
-            raise ValueError("Выбранная модель не относится к архитектуре MOSS-Image! Эта студия работает только с моделями MOSS.")
-        if clip_name and clip_name != "None" and ("qwen" not in clip_name.lower() and "moss" not in clip_name.lower()):
-            raise ValueError("Выбранный CLIP не поддерживает архитектуру MOSS-Image! Выберите Qwen / MOSS.")
-        if vae_name and vae_name not in ("Baked / Auto", "None") and "flux2" not in vae_name.lower():
-            raise ValueError("Выбранный VAE не совместим с архитектурой MOSS-Image! Выберите flux2-vae.")
 
         model, clip, vae = None, None, None
         if is_gguf:
@@ -1087,7 +1081,7 @@ class AllInOneStudio:
         width = int(st.get("width") or 1024)
         height = int(st.get("height") or 1024)
         batch = int(st.get("batch") or 1)
-        if "flux2" in (vae_name or "").lower() or "moss" in (model_name or "").lower():
+        if "flux2" in (vae_name or "").lower() or vae_name == "Baked / Auto":
             if hasattr(nodes, "EmptyFlux2LatentImage"):
                 latent = nodes.EmptyFlux2LatentImage().generate(width, height, batch)[0]
             else:
