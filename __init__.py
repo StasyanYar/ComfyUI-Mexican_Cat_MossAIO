@@ -9,6 +9,18 @@ except Exception as _e_gguf:
     print(f"[MossImage(AIO)] Warning: gguf_core import skipped: {_e_gguf}")
     gguf_core = None
 
+try:
+    from .layout_converters import build_outputs_from_raw as _build_moss_layout
+except Exception as _e_lay:
+    print(f"[MossImage(AIO)] Warning: layout_converters import skipped: {_e_lay}")
+    _build_moss_layout = None
+
+try:
+    from .camera_3d_node import _describe_camera_space as _describe_moss_cam3d
+except Exception as _e_cam3d:
+    print(f"[MossImage(AIO)] Warning: camera_3d_node import skipped: {_e_cam3d}")
+    _describe_moss_cam3d = None
+
 import os
 import gc
 import csv
@@ -775,8 +787,9 @@ def _build_image_metadata(st, actual_seed, width, height, final_prompt, prompt=N
     neg = (st.get("negPrompt") or "").strip()
     model_short = os.path.splitext(os.path.basename(st.get("model") or "unknown"))[0]
     active_loras = []
-    if st.get("turboLora") and st.get("turboLora") != "None":
-        active_loras.append(f"<lora:{os.path.splitext(os.path.basename(st['turboLora']))[0]}:1.0>")
+    if st.get("turboLora") and st.get("turboLora") != "None" and st.get("turboLoraOn", True):
+        tw_meta = float(st.get("turboLoraWeight") if st.get("turboLoraWeight") is not None else 1.0)
+        active_loras.append(f"<lora:{os.path.splitext(os.path.basename(st['turboLora']))[0]}:{tw_meta}>")
     for lr in (st.get("loras") or []):
         if lr.get("on") and lr.get("name") and lr.get("name") != "None":
             active_loras.append(f"<lora:{os.path.splitext(os.path.basename(lr['name']))[0]}:{lr.get('weight', 1.0)}>")
@@ -1010,8 +1023,10 @@ class AllInOneStudio:
 
         lora_loader = nodes.LoraLoader()
         turbo = st.get("turboLora") or "None"
-        if turbo and turbo != "None":
-            model, clip = lora_loader.load_lora(model, clip, turbo, 1.0, 1.0)
+        if turbo and turbo != "None" and st.get("turboLoraOn", True):
+            t_weight = float(st.get("turboLoraWeight") if st.get("turboLoraWeight") is not None else 1.0)
+            if t_weight != 0:
+                model, clip = lora_loader.load_lora(model, clip, turbo, t_weight, t_weight)
 
         for lr in st.get("loras") or list():
             if lr.get("on") and lr.get("name") and lr.get("name") != "None":
@@ -1059,7 +1074,7 @@ class AllInOneStudio:
             pos_text = f"{pos_text}, {style_suffix}" if pos_text else style_suffix
 
         active_loras = []
-        if turbo and turbo != "None":
+        if turbo and turbo != "None" and st.get("turboLoraOn", True):
             active_loras.append(turbo)
         for lr in (st.get("loras") or []):
             if lr.get("on") and lr.get("name") and lr.get("name") != "None":
@@ -1075,11 +1090,45 @@ class AllInOneStudio:
             trig_str = ", ".join(added_triggers)
             pos_text = f"{pos_text}, {trig_str}" if pos_text else trig_str
 
-        pos_cond = nodes.CLIPTextEncode().encode(clip, pos_text)[0]
-        neg_cond = nodes.CLIPTextEncode().encode(clip, st.get("negPrompt") or "")[0]
-
         width = int(st.get("width") or 1024)
         height = int(st.get("height") or 1024)
+
+        neg_text = (st.get("negPrompt") or "").strip()
+        if st.get("cam3dOn") and _describe_moss_cam3d:
+            c_yaw = float(st.get("cam3dYaw") if st.get("cam3dYaw") is not None else 25.0)
+            c_pitch = float(st.get("cam3dPitch") if st.get("cam3dPitch") is not None else 15.0)
+            c_dist = float(st.get("cam3dDist") if st.get("cam3dDist") is not None else 1.0)
+            c_roll = float(st.get("cam3dRoll") if st.get("cam3dRoll") is not None else 0.0)
+            cam_line, vis_side, cam_neg = _describe_moss_cam3d(c_yaw, c_pitch, c_dist, c_roll)
+            cam_directive = f"{cam_line}, {vis_side}"
+            pos_text = f"{cam_directive}. {pos_text}" if pos_text else cam_directive
+            if cam_neg:
+                neg_text = f"{neg_text}, {cam_neg}" if neg_text else cam_neg
+
+        layout_draft = st.get("layoutDraft")
+        if st.get("layoutOn", True) and _build_moss_layout and isinstance(layout_draft, dict) and layout_draft.get("items"):
+            draft_copy = dict(layout_draft)
+            old_w = int(round(float(draft_copy.get("width") or width)))
+            old_h = int(round(float(draft_copy.get("height") or height)))
+            if (old_w != width or old_h != height) and old_w > 0 and old_h > 0:
+                sx, sy = width / float(old_w), height / float(old_h)
+                scaled_items = []
+                for it in draft_copy.get("items") or []:
+                    if isinstance(it, dict) and isinstance(it.get("bbox"), (list, tuple)) and len(it["bbox"]) == 4:
+                        bx = it["bbox"]
+                        it_copy = dict(it)
+                        it_copy["bbox"] = [int(round(float(bx[0]) * sx)), int(round(float(bx[1]) * sy)), int(round(float(bx[2]) * sx)), int(round(float(bx[3]) * sy))]
+                        scaled_items.append(it_copy)
+                draft_copy["items"] = scaled_items
+            draft_copy["width"] = width
+            draft_copy["height"] = height
+            draft_copy["summary_caption"] = pos_text
+            pos_text, _, _, _, lay_warns = _build_moss_layout(draft_copy, width=width, height=height, summary_caption=pos_text, clamp_bounds=True)
+            if lay_warns:
+                print(f"[MossImage(AIO)] Layout warnings: {' | '.join(lay_warns)}")
+
+        pos_cond = nodes.CLIPTextEncode().encode(clip, pos_text)[0]
+        neg_cond = nodes.CLIPTextEncode().encode(clip, neg_text or "")[0]
         batch = int(st.get("batch") or 1)
         if "flux2" in (vae_name or "").lower() or vae_name == "Baked / Auto":
             if hasattr(nodes, "EmptyFlux2LatentImage"):

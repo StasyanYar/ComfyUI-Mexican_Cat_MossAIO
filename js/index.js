@@ -7,11 +7,11 @@ const STATE_PROP = "aioStudioState";
 const SESSION_IMGS = new Map();
 const DEFAULT_STATE = {
   model: "", isGGUF: false, isDiffusion: true,
-  clip: "", isClipGGUF: false, isClipStd: true, vae: "", turboLora: "None",
+  clip: "", isClipGGUF: false, isClipStd: true, vae: "", turboLora: "None", turboLoraWeight: 1.0, turboLoraOn: true,
   loras: [
-    { name: "None", weight: 1.0, on: true },
-    { name: "None", weight: 1.0, on: true },
-    { name: "None", weight: 1.0, on: true },
+    { name: "None", weight: 1.0, on: false },
+    { name: "None", weight: 1.0, on: false },
+    { name: "None", weight: 1.0, on: false },
   ],
   mpx: 1.0, batch: 1, format: "9:16", mult: 16, width: 768, height: 1344,
   sampler: "euler", steps: 8, cfg: 1.0, denoise: 1.0,
@@ -29,6 +29,8 @@ const DEFAULT_STATE = {
   comparePos: 50,
   themeStyle: "obsidian", accentColor: "#f66744", lang: "ru",
   lastFinImg: null, lastBefImg: null, lastAftImg: null,
+  layoutOn: true, layoutDraft: null, viewTab: "save",
+  cam3dOn: false, cam3dYaw: 25, cam3dPitch: 15, cam3dDist: 1.0, cam3dRoll: 0,
 };
 const AIO_I18N = {
   ru: {
@@ -88,6 +90,8 @@ const AIO_I18N = {
     tip_flow: "Flow Shift (ModelSamplingAuraFlow) смещает расписание шума для Flow-моделей. Значения 5.0–7.0 улучшают композицию и общую структуру сцены.",
     tip_cache: "Автоматическая выгрузка моделей из видеопамяти (VRAM) и очистка системной памяти (RAM) сразу после завершения генерации.",
     tip_llm: "Встроенный генератор промптов на базе выбранного Qwen CLIP. «✨ LLM» превращает короткую идею в подробный промпт, а «✨ Описать» составляет описание по загруженному референс-фото.",
+    tip_layout: "Визуальная разметка зон для MOSS-Image (object, character, text). Рамки можно двигать прямо на мини-канвасе, очистить кнопкой 🗑 или открыть подробный редактор через «⛶ Развернуть». ⚠️ Экспериментальная функция: при конфликте с текстовым промптом или модулем 3D Camera может выдавать неверные результаты.",
+    tip_cam3d: "3D-видоискатель ракурса камеры: ЛКМ — вращение (Yaw/Pitch), колесо — дистанция (Dist), средняя/правая кнопка — наклон (Roll), ↺ — сброс, «⛶ Развернуть» — полный 3D-пульт. ⚠️ Экспериментальная функция: при конфликте с текстовым промптом или разметкой Layout может выдавать неверные результаты.",
   },
   en: {
     tagDate: "📅 Date", tagModel: "🧠 Model", tagSeed: "🎲 Seed", tagMeta: "🏷 Meta",
@@ -146,6 +150,8 @@ const AIO_I18N = {
     tip_flow: "Flow Shift (ModelSamplingAuraFlow) shifts the noise schedule for Flow models. Values around 5.0–7.0 improve global composition.",
     tip_cache: "Automatically unloads models from VRAM and trims system RAM right after generation finishes.",
     tip_llm: "Built-in prompt assistant powered by your selected Qwen CLIP. '✨ LLM' expands short text ideas; '✨ Describe' analyzes the reference image.",
+    tip_layout: "Visual spatial layout for MOSS-Image (object, character, text). Drag boxes on the mini-canvas, clear with 🗑, or click '⛶ Expand' for detailed layers. ⚠️ Experimental feature: may produce inaccurate results if it conflicts with your text prompt or 3D Camera.",
+    tip_cam3d: "3D camera viewpoint controller: Left-drag to orbit (Yaw/Pitch), wheel for distance (Dist), middle/right-drag for horizon tilt (Roll), ↺ to reset, '⛶ Expand' for full 3D studio. ⚠️ Experimental feature: may produce inaccurate results if it conflicts with your text prompt or Layout.",
   },
 
   zh: {
@@ -205,6 +211,8 @@ const AIO_I18N = {
     tip_flow: "Flow Shift 调整流匹配模型的噪声时间表，5.0–7.0 可改善构图与整体结构。",
     tip_cache: "生成完成后自动释放显存 (VRAM) 并清理系统内存 (RAM)。",
     tip_llm: "基于所选 Qwen CLIP 的内置提示词助手。「✨ LLM」将简短想法扩写为详细提示词，「✨ 反推描述」根据参考图生成描述。",
+    tip_layout: "MOSS-Image 可视化空间布局 (object / character / text)。可在迷你画布上直接拖动框体、点击 🗑 清空，或点击「⛶ 展开」详细编辑。⚠️ 实验性功能：与文本提示词或 3D Camera 冲突时可能会生成不准确的结果。",
+    tip_cam3d: "3D 相机视角取景器：左键拖动旋转 (Yaw/Pitch)，滚轮缩放距离 (Dist)，中键/右键倾斜地平线 (Roll)，↺ 重置，「⛶ 展开」打开完整控制台。⚠️ 实验性功能：与文本提示词或 Layout 布局冲突时可能会生成不准确的结果。",
   },
 };
 
@@ -214,6 +222,7 @@ function tr(st, key) {
 }
 
 const AIO_THEMES = {
+  light:    { label: "Anodized Titanium", bg: "#6c7380", col: "#838b99", card: "#949ca9", inp: "#767e8c", txt: "#111318", sub: "#252932", acc: "#4e5968", brd: "rgba(12,15,20,0.32)", light: true },
   obsidian: { label: "Obsidian Pro",      bg: "#070709", col: "#0d0d11", card: "#09090c", inp: "#14141a", txt: "#ececef", sub: "#868692", acc: "#f66744", brd: "rgba(255,255,255,0.07)" },
   forest:   { label: "Black Forest",      bg: "#040d0b", col: "#081713", card: "#05110e", inp: "#0c221c", txt: "#eef2e6", sub: "#7e968c", acc: "#e87a24", brd: "rgba(180,220,200,0.09)" },
   cherry:   { label: "Black Cherry",      bg: "#0d0509", col: "#160910", card: "#10060b", inp: "#220e18", txt: "#f5eaee", sub: "#9e7c89", acc: "#d63362", brd: "rgba(240,190,210,0.09)" },
@@ -239,13 +248,39 @@ function applyNodeTheme(root, st) {
   root.style.setProperty("--aio-txt", t.txt);
   root.style.setProperty("--aio-sub", t.sub);
   root.style.setProperty("--aio-brd", t.brd);
+   root.classList.toggle("aio-light", !!t.light);
 }
+
 function injectCSS() {
   if (document.getElementById("aio-studio-css")) return;
   const s = document.createElement("style");
   s.id = "aio-studio-css";
   s.textContent = [
-    ".aio-root{--aio-acc:#f66744;--aio-acc-rgb:246,103,68;--aio-bg:#09090b;--aio-col:#111115;--aio-card:#0c0c10;--aio-inp:#18181f;--aio-txt:#e4e4e7;--aio-sub:#8e8e98;--aio-brd:rgba(255,255,255,0.08);width:100%;min-width:1520px;zoom:0.67;position:relative;height:366px;min-height:366px;box-sizing:border-box;background:var(--aio-bg);border:1px solid var(--aio-brd);border-radius:12px;padding:10px;margin-top:-407px;display:flex;flex-direction:row;gap:8px;font-family:'Segoe UI',system-ui,sans-serif;color:var(--aio-txt);user-select:none;overflow:visible;box-shadow:0 20px 50px rgba(0,0,0,.65);}",
+    ".aio-root{--aio-acc:#f66744;--aio-acc-rgb:246,103,68;--aio-bg:#09090b;--aio-col:#111115;--aio-card:#0c0c10;--aio-inp:#18181f;--aio-txt:#e4e4e7;--aio-sub:#8e8e98;--aio-brd:rgba(255,255,255,0.08);width:100%;min-width:1160px;zoom:0.67;position:relative;height:366px;min-height:366px;box-sizing:border-box;background:var(--aio-bg);border:1px solid var(--aio-brd);border-radius:12px;padding:10px;margin-top:-407px;display:flex;flex-direction:row;gap:8px;font-family:'Segoe UI',system-ui,sans-serif;color:var(--aio-txt);user-select:none;overflow:visible;box-shadow:0 20px 50px rgba(0,0,0,.65);}",
+    ".aio-root.aio-light{background:linear-gradient(145deg,#78808e 0%,#5e6573 100%);border:1px solid rgba(255,255,255,0.22);border-bottom-color:rgba(10,12,18,0.65);box-shadow:0 28px 64px rgba(5,7,12,.62),inset 0 1px 0 rgba(255,255,255,.34);}",
+    ".aio-root.aio-light .aio-header{background:linear-gradient(180deg,#343944 0%,#22262e 100%);border:1px solid rgba(10,12,18,0.6);border-top-color:rgba(255,255,255,0.22);box-shadow:0 6px 16px rgba(5,7,12,.38),inset 0 1px 0 rgba(255,255,255,.15);}",
+    ".aio-root.aio-light .aio-header .aio-btn{background:linear-gradient(180deg,#464c59 0%,#30353f 100%);color:#eef2f7;border-color:rgba(255,255,255,0.18);box-shadow:0 2px 5px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.16);}",
+    ".aio-root.aio-light .aio-header .aio-btn:hover{background:linear-gradient(180deg,#586070 0%,#3e4452 100%);border-color:rgba(220,228,242,.6);color:#fff;}",
+    ".aio-root.aio-light .aio-col{background:linear-gradient(180deg,#9aa2b0 0%,#838b99 100%);border:1px solid rgba(12,15,22,0.34);border-top-color:rgba(255,255,255,0.48);border-bottom-color:rgba(12,15,22,0.46);box-shadow:0 8px 20px rgba(5,7,12,.3),0 2px 4px rgba(5,7,12,.18),inset 0 1px 0 rgba(255,255,255,.4);}",
+    ".aio-root.aio-light .aio-box,.aio-root.aio-light .aio-sec,.aio-root.aio-light .aio-mon,.aio-root.aio-light .aio-timer-box{background:linear-gradient(180deg,#aab2bf 0%,#939ba8 100%);border:1px solid rgba(12,15,22,0.28);border-top-color:rgba(255,255,255,0.52);border-bottom-color:rgba(12,15,22,0.38);box-shadow:0 4px 12px rgba(5,7,12,.22),inset 0 1px 0 rgba(255,255,255,.44);}",
+    ".aio-root.aio-light .aio-lbl,.aio-root.aio-light .aio-mtitle{color:#171a21;text-shadow:0 1px 0 rgba(255,255,255,.36);font-weight:700;}",
+    ".aio-root.aio-light .aio-sel,.aio-root.aio-light .aio-inp,.aio-root.aio-light .aio-txt{background:linear-gradient(180deg,#49505d 0%,#545c6b 100%);border:1px solid rgba(10,12,18,0.52);border-top-color:rgba(10,12,18,0.65);border-bottom-color:rgba(255,255,255,0.34);color:#eef2f7;font-weight:500;box-shadow:inset 0 2px 6px rgba(5,7,12,.42),0 1px 0 rgba(255,255,255,.3);}",
+    ".aio-root.aio-light .aio-sel:focus,.aio-root.aio-light .aio-inp:focus,.aio-root.aio-light .aio-txt:focus{background:#434a57;border-color:rgba(215,224,238,.75);}",
+    ".aio-root.aio-light .aio-txt::placeholder{color:rgba(238,242,247,.52);}",
+    ".aio-root.aio-light .aio-btn,.aio-root.aio-light .aio-hist-btn,.aio-root.aio-light .aio-mbtn,.aio-root.aio-light .aio-acc-head{background:linear-gradient(180deg,#3d434f 0%,#292e37 100%);color:#eef2f7;border:1px solid rgba(10,12,18,0.55);border-top-color:rgba(255,255,255,0.22);border-bottom-color:rgba(10,12,18,0.65);box-shadow:0 3px 7px rgba(5,7,12,.3),inset 0 1px 0 rgba(255,255,255,.15);font-weight:600;text-shadow:0 1px 1px rgba(0,0,0,.5);}",
+    ".aio-root.aio-light .aio-btn:hover,.aio-root.aio-light .aio-hist-btn:hover,.aio-root.aio-light .aio-mbtn:hover,.aio-root.aio-light .aio-acc-head:hover{background:linear-gradient(180deg,#4d5463 0%,#363c47 100%);border-color:rgba(215,224,238,.65);color:#fff;}",
+    ".aio-root.aio-light .aio-btn.primary{background:linear-gradient(180deg,#c5cdd9 0%,#9ca5b4 100%);border:1px solid rgba(255,255,255,0.58);border-bottom-color:rgba(10,12,18,0.48);color:#12151b;font-weight:800;text-shadow:0 1px 0 rgba(255,255,255,.55);box-shadow:0 0 12px rgba(205,214,228,.32),0 4px 12px rgba(5,7,12,.32),inset 0 1px 0 rgba(255,255,255,.72);}",
+    ".aio-root.aio-light .aio-btn.primary:hover{background:linear-gradient(180deg,#d2d9e4 0%,#aab3c2 100%);box-shadow:0 0 16px rgba(220,228,240,.45),0 5px 14px rgba(5,7,12,.35);}",
+    ".aio-root.aio-light .aio-acc-body,.aio-root.aio-light .aio-info-pop{background:linear-gradient(180deg,#9aa2b0 0%,#828a98 100%);border:1px solid rgba(10,12,18,0.45);box-shadow:0 18px 42px rgba(5,7,12,.52);z-index:320;}",
+    ".aio-root.aio-light .aio-tog{background:#3a404c;border:1px solid rgba(10,12,18,0.55);box-shadow:inset 0 1px 4px rgba(5,7,12,.5);}",
+    ".aio-root.aio-light .aio-tog.on{background:rgba(195,205,222,.28);border-color:rgba(218,226,240,.65);box-shadow:0 0 7px rgba(200,210,226,.28),inset 0 1px 2px rgba(255,255,255,.2);}",
+    ".aio-root.aio-light .aio-tog.on::after{background:#dce3ee;box-shadow:0 0 6px rgba(220,227,238,.6);}",
+    ".aio-root.aio-light .aio-prev,.aio-root.aio-light .aio-cmp,.aio-root.aio-light .aio-hist,.aio-root.aio-light .aio-prog-trk,.aio-root.aio-light .aio-mbar{background:#474e5b;border:1px solid rgba(10,12,18,0.45);border-top-color:rgba(10,12,18,0.58);border-bottom-color:rgba(255,255,255,0.3);color:#cfd6e2;box-shadow:inset 0 2px 8px rgba(5,7,12,.45),0 1px 0 rgba(255,255,255,.25);}",
+    ".aio-root.aio-light .aio-mbar i{background:linear-gradient(90deg,#9aa5b6 0%,#dce3ee 100%)!important;}",
+    ".aio-root.aio-light .aio-mval,.aio-root.aio-light .aio-mstrip b,.aio-root.aio-light .aio-dim-bar,.aio-root.aio-light .aio-dim-split > div{color:#15181f;font-weight:700;}",
+    ".aio-root.aio-light .aio-hist-item{color:#eef2f7;}",
+    ".aio-root.aio-light .aio-hist-item:not(.empty):hover{background:rgba(255,255,255,.12);color:#fff;}",
+    ".aio-root.aio-light .aio-info-btn{background:linear-gradient(180deg,#49505e 0%,#323742 100%);color:#eef2f7;border-color:rgba(10,12,18,0.48);box-shadow:0 1px 3px rgba(5,7,12,.32);}",
     ".aio-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;height:100%;}",
     ".aio-header{height:58px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:linear-gradient(180deg,rgba(255,255,255,.055) 0%,rgba(255,255,255,.01) 45%,rgba(0,0,0,.22) 100%),var(--aio-col);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.16);border-radius:10px;box-shadow:0 6px 14px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.09);}",
     ".aio-logo-slot{display:flex;align-items:center;gap:12px;height:100%;}",
@@ -254,7 +289,7 @@ function injectCSS() {
     ".aio-brand-title{font-family:'Bahnschrift','Segoe UI',system-ui,sans-serif;font-size:20px;font-weight:800;letter-spacing:.05em;display:flex;align-items:center;gap:10px;}",
     ".aio-brand-title > span:first-child{background:linear-gradient(180deg,#ffd47e 0%,#f7a13e 55%,#e86f24 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 8px rgba(247,161,62,.35)) drop-shadow(0 1px 2px rgba(0,0,0,.85));}",
     ".aio-brand-badge{font-size:9.5px;padding:2px 8px;border-radius:10px;background:rgba(247,161,62,.14);border:1px solid rgba(247,161,62,.55);color:#ffc973;text-shadow:0 1px 2px rgba(0,0,0,.8);font-weight:700;letter-spacing:.08em;text-transform:none;}",
-".aio-top{display:grid;grid-template-columns:minmax(0,0.68fr) minmax(0,0.68fr) minmax(0,0.72fr) minmax(0,1.7fr) minmax(0,1.7fr);gap:8px;flex:1;min-height:0;width:100%;}",
+    ".aio-top{display:grid;grid-template-columns:minmax(0,0.72fr) minmax(0,0.72fr) minmax(0,0.76fr) minmax(0,2.2fr);gap:8px;flex:1;min-height:0;width:100%;}",
     ".aio-col{display:flex;flex-direction:column;gap:7px;background:linear-gradient(180deg,rgba(255,255,255,.045) 0%,rgba(255,255,255,.01) 35%,rgba(0,0,0,.18) 100%),var(--aio-col);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.15);border-radius:10px;padding:8px;min-height:0;min-width:0;box-shadow:0 8px 18px rgba(0,0,0,.55),0 2px 4px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.09),inset 0 -1px 0 rgba(0,0,0,.35);}",
 ".aio-grp{display:flex;flex-direction:column;gap:3px;flex:none;}",
     ".aio-box,.aio-sec,.aio-mon,.aio-timer-box{background:linear-gradient(180deg,rgba(255,255,255,.03) 0%,rgba(0,0,0,.16) 100%),var(--aio-card);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.12);border-radius:8px;padding:7px;display:flex;flex-direction:column;gap:6px;position:relative;overflow:hidden;flex:none;box-shadow:0 4px 10px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);}",
@@ -267,6 +302,9 @@ function injectCSS() {
     ".aio-chk{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--aio-sub);cursor:pointer;white-space:nowrap;}",
     ".aio-chk input{accent-color:var(--aio-acc);cursor:pointer;margin:0;}",
     ".aio-lora-row{display:grid;grid-template-columns:minmax(0,1fr) 44px 28px;gap:4px;align-items:center;}",
+    ".aio-lora-row.has-del{grid-template-columns:18px minmax(0,1fr) 42px 28px;gap:3px;}",
+    ".aio-lora-del{background:transparent;border:1px solid transparent;color:var(--aio-sub);border-radius:4px;padding:0;height:20px;width:18px;font-size:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:.14s;}",
+    ".aio-lora-del:hover{background:rgba(239,68,68,.18);border-color:rgba(239,68,68,.55);color:#fca5a5;}",
     ".aio-tog{width:28px;height:16px;border-radius:9px;background:#262630;border:1px solid var(--aio-brd);position:relative;cursor:pointer;transition:.18s;}",
     ".aio-tog::after{content:'';position:absolute;top:1px;left:1px;width:12px;height:12px;border-radius:50%;background:#888;transition:.18s;}",
     ".aio-tog.on{background:rgba(var(--aio-acc-rgb),.24);border-color:var(--aio-acc);}",
@@ -279,7 +317,7 @@ function injectCSS() {
     ".aio-sl-row input[type=number]{text-align:center;padding:4px 2px;-moz-appearance:textfield;}",
     ".aio-inp::-webkit-outer-spin-button,.aio-inp::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}",
     ".aio-acc-wrap{position:relative;}",
-    ".aio-acc-head{display:flex;align-items:center;justify-content:space-between;background:linear-gradient(180deg,rgba(255,255,255,.045) 0%,rgba(0,0,0,.15) 100%),var(--aio-inp);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.14);border-radius:6px;padding:4px 7px;font-size:11px;cursor:pointer;box-shadow:0 3px 6px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07);transition:border-color .15s,transform .1s;}",
+    ".aio-acc-head{display:flex;align-items:center;justify-content:space-between;background:linear-gradient(180deg,rgba(255,255,255,.045) 0%,rgba(0,0,0,.15) 100%),var(--aio-inp);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.14);border-bottom-color:rgba(var(--aio-acc-rgb),.32);border-radius:6px;padding:4px 7px;font-size:11px;cursor:pointer;box-shadow:0 3px 9px rgba(var(--aio-acc-rgb),.22),0 3px 6px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07);transition:border-color .15s,box-shadow .15s,transform .1s;}",
     ".aio-acc-head:hover{border-color:rgba(var(--aio-acc-rgb),.55);}",
     ".aio-acc-body{display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:100;padding:8px;background:var(--aio-col);border:1px solid var(--aio-brd);border-radius:8px;font-size:10.5px;color:var(--aio-sub);flex-direction:column;gap:6px;box-shadow:0 14px 32px rgba(0,0,0,.92);}",
     ".aio-acc-body.open{display:flex;}",
@@ -294,20 +332,20 @@ function injectCSS() {
     ".aio-dsel-list{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;}",
     ".aio-dsel-opt{flex:none;padding:4px 6px;font-size:11px;color:var(--aio-txt);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;border-radius:4px;}",
     ".aio-dsel-opt:hover,.aio-dsel-opt.sel{background:rgba(var(--aio-acc-rgb),.22);color:#fff;}",
-    ".aio-mon{flex:none;background:var(--aio-card);border:1px solid var(--aio-brd);border-radius:7px;padding:10px 10px;display:flex;flex-direction:column;gap:8px;font-family:ui-monospace,Consolas,monospace;font-size:11px;--smp-acc:var(--aio-acc);}",
-    ".aio-mtitle{display:flex;align-items:center;gap:6px;font-size:10.5px;letter-spacing:.06em;color:var(--aio-sub);text-transform:uppercase;}",
+    ".aio-mon{flex:none;background:var(--aio-card);border:1px solid var(--aio-brd);border-radius:7px;padding:5px 8px;display:flex;flex-direction:column;gap:3px;font-family:ui-monospace,Consolas,monospace;font-size:11px;--smp-acc:var(--aio-acc);}",
+    ".aio-mtitle{display:flex;align-items:center;gap:6px;font-size:10px;letter-spacing:.06em;color:var(--aio-sub);text-transform:uppercase;}",
     ".aio-mdot{width:6px;height:6px;border-radius:50%;background:#3ec371;flex:none;}",
     ".aio-mtitle.is-run .aio-mdot{background:var(--aio-acc);}",
-    ".aio-mrow{display:flex;align-items:center;gap:8px;height:18px;}",
-    ".aio-mbar{height:9px;background:rgba(255,255,255,.06);border-radius:4px;overflow:hidden;flex:1;position:relative;}",
+    ".aio-mrow{display:flex;align-items:center;gap:7px;height:14px;}",
+    ".aio-mbar{height:7px;background:rgba(255,255,255,.06);border-radius:4px;overflow:hidden;flex:1;position:relative;}",
     ".aio-mbar i{display:block;height:100%;background:var(--aio-acc);width:0%;transition:width .18s linear;}",
     ".aio-mpk{position:absolute;top:0;bottom:0;width:2px;background:#ffd9cd;display:none;}",
-    ".aio-mval{width:84px;text-align:right;color:var(--aio-txt);font-size:10.5px;white-space:nowrap;}",
-    ".aio-mstrip{display:flex;gap:10px;align-items:center;color:var(--aio-sub);font-size:10.5px;padding-top:3px;}",
+    ".aio-mval{width:84px;text-align:right;color:var(--aio-txt);font-size:10px;white-space:nowrap;}",
+    ".aio-mstrip{display:flex;gap:10px;align-items:center;color:var(--aio-sub);font-size:10px;padding-top:1px;}",
     ".aio-mstrip b{color:var(--aio-txt);font-weight:400;}",
     ".aio-mstrip b.hot{color:#e8a33d;}",
-    ".aio-macts{display:flex;gap:5px;margin-top:4px;}",
-    ".aio-mbtn{flex:1;background:rgba(255,255,255,.045);border:1px solid var(--aio-brd);color:var(--aio-txt);border-radius:5px;padding:5px 6px;font-size:10.5px;cursor:pointer;text-align:center;font-family:inherit;transition:.15s;}",
+    ".aio-macts{display:flex;gap:4px;margin-top:2px;}",
+    ".aio-mbtn{flex:1;background:rgba(255,255,255,.045);border:1px solid var(--aio-brd);border-bottom-color:rgba(var(--aio-acc-rgb),.3);color:var(--aio-txt);border-radius:5px;padding:3px 4px;font-size:10px;cursor:pointer;text-align:center;font-family:inherit;transition:.15s;white-space:nowrap;box-shadow:0 3px 8px rgba(var(--aio-acc-rgb),.2),0 2px 5px rgba(0,0,0,.4);}",
     ".aio-mbtn:hover{background:var(--aio-acc);border-color:var(--aio-acc);color:#fff;}",
     ".aio-mbtn.ok{background:#3ec371!important;border-color:#3ec371!important;color:#fff!important;}",
     ".aio-hist-wrap{position:relative;height:58px;flex:none;z-index:20;}",
@@ -319,7 +357,16 @@ function injectCSS() {
     ".aio-hist-item:not(.empty):hover{background:rgba(255,255,255,.06);color:#fff;}",
     ".aio-hist-more{position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);background:var(--aio-inp);border:1px solid var(--aio-brd);color:var(--aio-sub);font-size:8.5px;line-height:1;padding:1px 7px;border-radius:8px;cursor:pointer;z-index:3;}",
     ".aio-hist-more:hover{border-color:var(--aio-acc);color:var(--aio-acc);}",
-    ".aio-hist-btn{background:rgba(var(--aio-acc-rgb),.14);border:1px solid rgba(var(--aio-acc-rgb),.28);color:var(--aio-acc);border-radius:4px;padding:1px 6px;cursor:pointer;font-size:10px;transition:.15s;}",
+    ".aio-hist-wrap.expanded .aio-hist-more{position:sticky;bottom:0;left:auto;transform:none;align-self:center;margin-top:2px;box-shadow:0 2px 8px rgba(0,0,0,.6);}",
+    ".aio-root.aio-light .aio-hist-more{background:linear-gradient(180deg,#444a56 0%,#2d323b 100%);color:#eef2f7;border-color:rgba(10,12,18,0.55);}",
+    ".aio-loras-wrap{position:relative;height:96px;flex:none;z-index:22;}",
+    ".aio-loras-wrap.expanded{z-index:115;}",
+    ".aio-loras-box{position:absolute;top:0;left:0;right:0;background:var(--aio-card);border:1px solid var(--aio-brd);border-radius:7px;padding:4px 5px;display:flex;flex-direction:column;gap:5px;box-sizing:border-box;}",
+    ".aio-loras-wrap.expanded .aio-loras-box{background:var(--aio-col);border-color:var(--aio-acc);box-shadow:0 14px 32px rgba(0,0,0,.92);max-height:270px;overflow-y:auto;padding-bottom:6px;}",
+    ".aio-loras-wrap.expanded .aio-hist-more{position:sticky;bottom:0;left:auto;transform:none;align-self:center;margin-top:2px;box-shadow:0 2px 8px rgba(0,0,0,.6);}",
+    ".aio-root.aio-light .aio-loras-box{background:#6e7684;border-color:rgba(12,15,20,0.34);box-shadow:inset 0 2px 6px rgba(6,8,12,.28),0 1px 0 rgba(255,255,255,.26);}",
+    ".aio-root.aio-light .aio-loras-wrap.expanded .aio-loras-box{background:linear-gradient(180deg,#9aa2b0 0%,#828a98 100%);border-color:rgba(218,226,240,.65);box-shadow:0 18px 40px rgba(5,7,12,.52);}",
+    ".aio-hist-btn{background:rgba(var(--aio-acc-rgb),.14);border:1px solid rgba(var(--aio-acc-rgb),.28);color:var(--aio-acc);border-radius:4px;padding:1px 6px;cursor:pointer;font-size:10px;transition:.15s;box-shadow:0 2px 7px rgba(var(--aio-acc-rgb),.24);}",
     ".aio-hist-btn:hover{background:var(--aio-acc);color:#fff;}",
     ".aio-timer-box{background:var(--aio-card);border:1px solid var(--aio-brd);border-radius:7px;padding:5px 7px;display:flex;flex-direction:column;gap:5px;}",
     ".aio-trow{display:flex;align-items:center;justify-content:space-between;font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:700;letter-spacing:.04em;}",
@@ -333,11 +380,11 @@ function injectCSS() {
     ".aio-dim-bar{background:transparent;color:var(--aio-sub);font-family:'Segoe UI',system-ui,sans-serif;font-size:11px;font-weight:500;text-align:center;padding:3px 4px 0;letter-spacing:.03em;flex:none;line-height:1.2;}",
     ".aio-dim-split{display:grid;grid-template-columns:1fr 1fr;background:transparent;flex:none;}",
     ".aio-dim-split > div{background:transparent;color:var(--aio-sub);font-family:'Segoe UI',system-ui,sans-serif;font-size:11px;font-weight:500;text-align:center;padding:3px 4px 0;letter-spacing:.03em;line-height:1.2;}",
-    ".aio-btn{background:linear-gradient(180deg,rgba(255,255,255,.06) 0%,rgba(0,0,0,.18) 100%),var(--aio-inp);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.16);color:var(--aio-txt);border-radius:6px;padding:5px 8px;font-size:11px;cursor:pointer;text-align:center;box-shadow:0 3px 7px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08);transition:.15s;}",
+    ".aio-btn{background:linear-gradient(180deg,rgba(255,255,255,.06) 0%,rgba(0,0,0,.18) 100%),var(--aio-inp);border:1px solid var(--aio-brd);border-top-color:rgba(255,255,255,.16);border-bottom-color:rgba(var(--aio-acc-rgb),.32);color:var(--aio-txt);border-radius:6px;padding:5px 8px;font-size:11px;cursor:pointer;text-align:center;box-shadow:0 3px 9px rgba(var(--aio-acc-rgb),.22),0 3px 7px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08);transition:.15s;}",
     ".aio-btn:active{transform:translateY(1px);box-shadow:0 1px 2px rgba(0,0,0,.5),inset 0 1px 2px rgba(0,0,0,.4);}",
-    ".aio-btn:hover{background:var(--aio-acc);border-color:var(--aio-acc);color:#fff;}",
-    ".aio-btn.primary{background:var(--aio-acc);border-color:var(--aio-acc);color:#fff;font-weight:600;box-shadow:0 4px 14px rgba(var(--aio-acc-rgb),.32);}",
-    ".aio-btn.primary:hover{filter:brightness(1.08);}",
+    ".aio-btn:hover{background:var(--aio-acc);border-color:var(--aio-acc);color:#fff;box-shadow:0 4px 13px rgba(var(--aio-acc-rgb),.45);}",
+    ".aio-btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--aio-acc) 82%,#fff) 0%,var(--aio-acc) 55%,color-mix(in srgb,var(--aio-acc) 78%,#000) 100%);border:1px solid rgba(255,255,255,0.42);border-bottom-color:rgba(0,0,0,0.55);color:#fff;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,.45);box-shadow:0 0 12px rgba(var(--aio-acc-rgb),.34),0 4px 11px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.55);}",
+    ".aio-btn.primary:hover{filter:brightness(1.07);box-shadow:0 0 16px rgba(var(--aio-acc-rgb),.48),0 5px 13px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.68);}",
     ".aio-swatch{width:15px;height:15px;border-radius:50%;border:2px solid transparent;cursor:pointer;transition:transform .12s,border-color .12s;flex:none;}",
     ".aio-swatch:hover{transform:scale(1.15);}",
     ".aio-swatch.active{border-color:#fff;transform:scale(1.12);}",
@@ -362,6 +409,21 @@ function injectCSS() {
     ".aio-info-btn:hover,.aio-info-btn.active{background:var(--aio-acc);border-color:var(--aio-acc);color:#fff;box-shadow:0 0 8px rgba(var(--aio-acc-rgb),.5);}",
     ".aio-info-pop{position:absolute;z-index:9999;width:265px;padding:10px 12px;border-radius:8px;background:var(--aio-col);border:1px solid var(--aio-acc);color:var(--aio-txt);font-family:'Segoe UI',system-ui,sans-serif;font-size:11.5px;line-height:1.45;text-transform:none;letter-spacing:normal;font-weight:400;box-shadow:0 16px 36px rgba(0,0,0,.96);pointer-events:auto;animation:aio-fadein .14s ease-out;}",
     "@keyframes aio-fadein{from{opacity:0;transform:translateY(-6px);}to{opacity:1;transform:translateY(0);}}",
+    ".aio-le-bg{position:fixed;inset:0;z-index:99999;background:rgba(8,10,14,.86);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;}",
+    ".aio-le-modal{width:min(1420px,96vw);height:min(880px,94vh);background:#14171f;border:1px solid #333948;border-radius:10px;display:flex;flex-direction:column;overflow:hidden;color:#e4e4e7;font-family:'Segoe UI',system-ui,sans-serif;box-shadow:0 24px 64px rgba(0,0,0,.75);}",
+    ".aio-le-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#1b1f2a;border-bottom:1px solid #2d3343;flex-wrap:wrap;}",
+    ".aio-le-body{display:flex;flex:1 1 auto;min-height:0;}",
+    ".aio-le-stage{flex:1 1 auto;background:#0b0d12;display:flex;flex-direction:column;position:relative;overflow:hidden;}",
+    ".aio-le-stage canvas{width:100%;height:100%;display:block;cursor:crosshair;}",
+    ".aio-le-side{width:390px;max-width:44vw;background:#181b24;border-left:1px solid #2d3343;display:flex;flex-direction:column;padding:10px;gap:8px;overflow-y:auto;}",
+    ".aio-le-card{background:#202430;border:1px solid #2f3545;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px;}",
+    ".aio-le-card.active{border-color:var(--aio-acc,#386890);}",
+    ".aio-le-inp,.aio-le-sel,.aio-le-ta{width:100%;box-sizing:border-box;background:#12151c;color:#f4f4f5;border:1px solid #3a4152;border-radius:4px;padding:5px 7px;font-size:12px;font-family:inherit;}",
+    ".aio-le-btn{background:#27272a;color:#f4f4f5;border:1px solid #3f3f46;border-radius:5px;padding:4px 10px;font-size:11px;cursor:pointer;white-space:nowrap;}",
+    ".aio-le-btn:hover{background:#3f3f46;}",
+    ".aio-le-btn.acc{background:var(--aio-acc,#386890);border-color:var(--aio-acc,#386890);color:#fff;font-weight:600;}",
+    ".aio-le-btn.dng{background:#451a1a;border-color:#7f1d1d;color:#fca5a5;}",
+    ".aio-le-warn{background:rgba(245,158,11,.14);border:1px solid #d97706;color:#fcd34d;font-size:11px;padding:5px 8px;border-radius:5px;}",
     ".lg-node:has(.aio-root){background:transparent!important;border:none!important;box-shadow:none!important;}",
     ".lg-node:has(.aio-root) .lg-node-header{display:none!important;}",
     ".lg-node:has(.aio-root) .lg-node-widgets{padding:0!important;}",
@@ -518,6 +580,8 @@ function installPanPassthrough(root) {
   };
 
   root.addEventListener("pointerdown", (e) => {
+    // Не перехватываем кнопки мыши над 3D-видоискателем камеры
+    if (e.target?.closest?.(".aio-cam3d-cv")) return;
     // Средняя кнопка: перемещение холста
     if (e.button === 1) {
       activeDragButton = 1;
@@ -595,8 +659,13 @@ function installPanPassthrough(root) {
       return;
     }
 
-    // Если открыта история seed и у неё есть скролл — скроллим её
-    const hist = target?.closest?.(".aio-hist");
+    // Если курсор над 3D-видоискателем камеры — отдаём колесо мыши для регулировки дистанции
+    if (target?.closest?.(".aio-cam3d-cv")) {
+      return;
+    }
+
+    // Если открыта история seed или раскрытый список LoRAs и у них есть скролл — скроллим их
+    const hist = target?.closest?.(".aio-hist, .aio-loras-box");
     if (hist && hist.scrollHeight > hist.clientHeight) {
       return;
     }
@@ -748,7 +817,7 @@ function makeInfoBtn(node, tipKey) {
 
     const popW = pop.offsetWidth || 265;
     const popH = pop.offsetHeight || 80;
-    const rootW = rootEl.offsetWidth || 1520;
+    const rootW = rootEl.offsetWidth || 1160;
     const rootH = rootEl.offsetHeight || 608;
 
     let left = x + btn.offsetWidth / 2 - popW / 2;
@@ -916,28 +985,131 @@ function buildCol1(node, st, lists) {
   vLeft.append(bindText(node, el("span"), "vae"), makeInfoBtn(node, "tip_vae"));
   vLbl.appendChild(vLeft);
   const gVae = el("div", "aio-grp"); gVae.append(vLbl, makeSelect(new Array("None", "Baked / Auto", ...lists.vaes), st.vae || "None", (v) => writeState(node, { vae: v === "None" ? "" : v })));
-  const gTurbo = el("div", "aio-grp"); gTurbo.append(bindText(node, el("div", "aio-lbl"), "turboLora"), makeSelect(new Array("None", ...lists.loras), st.turboLora, (v) => writeState(node, { turboLora: v })));
+  const gTurbo = el("div", "aio-grp");
+  gTurbo.appendChild(bindText(node, el("div", "aio-lbl"), "turboLora"));
+  const tRow = el("div", "aio-lora-row");
+  const tSel = makeSelect(new Array("None", ...lists.loras), st.turboLora, (v) => writeState(node, { turboLora: v }));
+  const tWInp = el("input", "aio-inp");
+  tWInp.type = "number"; tWInp.step = "0.05"; tWInp.value = st.turboLoraWeight ?? 1.0;
+  tWInp.onchange = () => writeState(node, { turboLoraWeight: parseFloat(tWInp.value) || 1.0 });
+  const tTog = makeToggle(st.turboLoraOn !== false, (v) => writeState(node, { turboLoraOn: v }));
+  tRow.append(tSel, tWInp, tTog);
+  gTurbo.appendChild(tRow);
   const gLoras = el("div", "aio-grp");
-  gLoras.style.gap = "14px";
-  gLoras.appendChild(bindText(node, el("div", "aio-lbl"), "loras"));
-  st.loras.forEach((lr, idx) => {
-    const r = el("div", "aio-lora-row");
-    const sel = makeSelect(new Array("None", ...lists.loras), lr.name, (v) => {
-      const next = readState(node).loras; next[idx].name = v; writeState(node, { loras: next });
-    });
-    const wInp = el("input", "aio-inp");
-    wInp.type = "number"; wInp.step = "0.05"; wInp.value = lr.weight;
-    wInp.onchange = () => {
-      const next = readState(node).loras; next[idx].weight = parseFloat(wInp.value) || 1.0; writeState(node, { loras: next });
-    };
-    const tog = makeToggle(lr.on, (v) => {
-      const next = readState(node).loras; next[idx].on = v; writeState(node, { loras: next });
-    });
-    r.append(sel, wInp, tog);
-    gLoras.appendChild(r);
-  });
-  col.append(gClip, gVae, gTurbo, gLoras);
+  gLoras.style.gap = "4px";
+  const lorasHead = el("div", "aio-lbl");
+  const lorasTitle = bindText(node, el("span"), "loras");
+  const lorasActs = el("div", "aio-row");
+  lorasActs.style.gap = "4px";
+  const addLoraBtn = el("button", "aio-hist-btn", "+");
+  addLoraBtn.title = "Добавить слот LoRA (до 20)";
+  const clrLorasBtn = el("button", "aio-hist-btn", "✕");
+  clrLorasBtn.title = "Сбросить список LoRAs";
+  lorasActs.append(addLoraBtn, clrLorasBtn);
+  lorasHead.append(lorasTitle, lorasActs);
+  gLoras.appendChild(lorasHead);
 
+  const lorasWrap = el("div", "aio-loras-wrap");
+  const lorasBox = el("div", "aio-loras-box");
+  const lorasMoreBtn = el("button", "aio-hist-more");
+  lorasMoreBtn.style.display = "none";
+  lorasWrap.append(lorasBox, lorasMoreBtn);
+  const setLorasExpanded = (open) => {
+    const cur = readState(node);
+    if (!open || cur.loras.length <= 3) {
+      lorasWrap.classList.remove("expanded");
+    } else {
+      lorasWrap.classList.add("expanded");
+    }
+    node._aioRenderLoras();
+  };
+  node._aioCloseLoras = () => {
+    if (lorasWrap.classList.contains("expanded")) setLorasExpanded(false);
+  };
+
+  node._aioRenderLoras = (availLoras = null) => {
+    if (availLoras) lists.loras = availLoras;
+    lorasBox.innerHTML = "";
+    const cur = readState(node);
+    const total = cur.loras.length;
+    const isExp = lorasWrap.classList.contains("expanded") && total > 3;
+
+    if (total > 3) {
+      lorasMoreBtn.style.display = "block";
+      lorasMoreBtn.textContent = isExp ? "▴" : "▾ +" + (total - 3);
+    } else {
+      lorasMoreBtn.style.display = "none";
+      lorasWrap.classList.remove("expanded");
+    }
+
+    const visibleCount = isExp ? total : Math.min(3, total);
+    for (let idx = 0; idx < visibleCount; idx++) {
+      const lr = cur.loras[idx];
+      const r = el("div", "aio-lora-row has-del");
+      const delBtn = el("button", "aio-lora-del", "🗑");
+      delBtn.title = total > 3 ? "Удалить слот LoRA" : "Очистить слот";
+      delBtn.onclick = (e) => {
+        e.stopPropagation();
+        const listNow = [...readState(node).loras];
+        if (listNow.length > 3) {
+          listNow.splice(idx, 1);
+        } else {
+          listNow[idx] = { name: "None", weight: 1.0, on: false };
+        }
+        writeState(node, { loras: listNow });
+        setLorasExpanded(listNow.length > 3 && lorasWrap.classList.contains("expanded"));
+      };
+      const sel = makeSelect(new Array("None", ...lists.loras), lr.name, (v) => {
+        const next = [...readState(node).loras];
+        next[idx] = { ...next[idx], name: v };
+        writeState(node, { loras: next });
+      });
+      const wInp = el("input", "aio-inp");
+      wInp.type = "number"; wInp.step = "0.05"; wInp.value = lr.weight;
+      wInp.onchange = () => {
+        const next = [...readState(node).loras];
+        next[idx] = { ...next[idx], weight: parseFloat(wInp.value) || 1.0 };
+        writeState(node, { loras: next });
+      };
+      const tog = makeToggle(lr.on, (v) => {
+        const next = [...readState(node).loras];
+        next[idx] = { ...next[idx], on: v };
+        writeState(node, { loras: next });
+      });
+      r.append(delBtn, sel, wInp, tog);
+      lorasBox.appendChild(r);
+    }
+    if (isExp) {
+      lorasBox.appendChild(lorasMoreBtn);
+    } else if (lorasMoreBtn.parentNode !== lorasWrap) {
+      lorasWrap.appendChild(lorasMoreBtn);
+    }
+  };
+
+  addLoraBtn.onclick = (e) => {
+    e.stopPropagation();
+    const cur = readState(node);
+    if (cur.loras.length >= 20) return;
+    const next = [...cur.loras, { name: "None", weight: 1.0, on: false }];
+    writeState(node, { loras: next });
+    setLorasExpanded(true);
+    setTimeout(() => { lorasBox.scrollTop = lorasBox.scrollHeight; }, 10);
+  };
+
+  clrLorasBtn.onclick = (e) => {
+    e.stopPropagation();
+    writeState(node, { loras: DEFAULT_STATE.loras.map((x) => ({ name: "None", weight: 1.0, on: false })) });
+    setLorasExpanded(false);
+  };
+
+  lorasMoreBtn.onclick = (e) => {
+    e.stopPropagation();
+    setLorasExpanded(!lorasWrap.classList.contains("expanded"));
+  };
+  lorasWrap.onclick = (e) => e.stopPropagation();
+  node._aioRenderLoras();
+  gLoras.appendChild(lorasWrap);
+  col.append(gClip, gVae, gTurbo, gLoras);
   const ratios = new Array(
     { val: "1:1", lbl: "■ 1:1" },
     { val: "5:4", lbl: "▬ 5:4" },
@@ -1241,9 +1413,383 @@ function buildCol2(node, st, lists) {
       makeSliderRow(node, "shift", 0.5, 12.0, 0.25, st.shiftVal ?? 5.0, (v) => writeState(node, { shiftVal: v })),
       bindText(node, el("div", "aio-lbl"), "sampling"),
       makeSelect(new Array("flow", "const"), st.shiftSampling || "flow", (v) => writeState(node, { shiftSampling: v }))
-    ), "tip_flow")
-  );
-  col.appendChild(gAcc);
+    ), "tip_flow"),
+    (() => {
+      const COLS = { object: { s: "#38bdf8", f: "rgba(56,189,248,0.22)" }, character: { s: "#f66744", f: "rgba(246,103,68,0.22)" }, text: { s: "#4ade80", f: "rgba(74,222,128,0.22)" } };
+      const layInfo = el("div", "aio-lbl", "1024×1024 • Рамок: 0");
+      const miniBox = el("div");
+      miniBox.style.cssText = "width:100%;height:165px;background:#0b0d12;border:1px solid var(--aio-brd);border-radius:6px;overflow:hidden;position:relative;";
+      const mCv = document.createElement("canvas");
+      mCv.style.cssText = "width:100%;height:100%;display:block;cursor:crosshair;";
+      miniBox.appendChild(mCv);
+
+      const btnRow = el("div", "aio-row");
+      btnRow.style.gap = "5px";
+      const clrLayBtn = el("button", "aio-btn", "🗑");
+      clrLayBtn.title = "Очистить канвас";
+      clrLayBtn.style.cssText = "padding:5px 9px;flex:none;background:#3a1818;border-color:#7f1d1d;color:#fca5a5;";
+      const openLayBtn = el("button", "aio-btn primary", "⛶ Развернуть");
+      openLayBtn.style.cssText = "flex:1;padding:5px 8px;";
+      btnRow.append(clrLayBtn, openLayBtn);
+
+      const wrap = makeAccordion(node, "layout", st.layoutOn !== false, (v) => writeState(node, { layoutOn: v }), [layInfo, miniBox, btnRow], "tip_layout");
+      const headEl = wrap.querySelector(".aio-acc-head");
+      const headSpan = headEl?.querySelector("span");
+
+      const getSyncedDraft = () => {
+        const cur = readState(node);
+        const W = Math.max(64, Number(cur.width) || 1024);
+        const H = Math.max(64, Number(cur.height) || 1024);
+        const saved = cur.layoutDraft;
+        return {
+          schema_version: 1,
+          width: W,
+          height: H,
+          summary_caption: node._aioPromptEl?.value || cur.prompt || "",
+          items: Array.isArray(saved?.items) ? saved.items.map((it, i) => {
+            const sx = (saved.width && saved.width !== W) ? W / saved.width : 1;
+            const sy = (saved.height && saved.height !== H) ? H / saved.height : 1;
+            const b = Array.isArray(it.bbox) && it.bbox.length === 4 ? it.bbox : new Array(0, 0, 100, 100);
+            return {
+              id: String(it.id || ("box_" + Math.random().toString(36).slice(2, 10))),
+              label: ["object", "character", "text"].includes(it.label) ? it.label : "object",
+              caption: String(it.caption || ""),
+              text: it.label === "text" ? String(it.text || "") : "",
+              bbox: [Math.round(b[0] * sx), Math.round(b[1] * sy), Math.round(b[2] * sx), Math.round(b[3] * sy)],
+              z_index: i,
+            };
+          }) : [],
+        };
+      };
+
+      let mSelId = null, mGeom = { ox: 0, oy: 0, sc: 1 }, mDrag = null, mDraft = null;
+
+      const drawMini = () => {
+        const d = mDraft || getSyncedDraft();
+        if (!mSelId && d.items.length) mSelId = d.items[0].id;
+        const r = mCv.getBoundingClientRect();
+        const W = Math.max(160, Math.round(r.width || 220));
+        const H = Math.max(120, Math.round(r.height || 165));
+        if (mCv.width !== W || mCv.height !== H) { mCv.width = W; mCv.height = H; }
+        const ctx = mCv.getContext("2d");
+        ctx.clearRect(0, 0, W, H);
+        const sc = Math.min((W - 10) / d.width, (H - 10) / d.height);
+        const rw = d.width * sc, rh = d.height * sc;
+        const ox = (W - rw) * 0.5, oy = (H - rh) * 0.5;
+        mGeom = { ox, oy, sc };
+        ctx.fillStyle = "#161922";
+        ctx.fillRect(ox, oy, rw, rh);
+        const bgImg = node._aioRefPrev?.querySelector("img");
+        if (bgImg && bgImg.complete) ctx.drawImage(bgImg, ox, oy, rw, rh);
+        ctx.strokeStyle = "rgba(255,255,255,0.28)";
+        ctx.strokeRect(ox, oy, rw, rh);
+        d.items.forEach((it, idx) => {
+          const [x1, y1, x2, y2] = it.bbox;
+          const sx = ox + x1 * sc, sy = oy + y1 * sc, sw = (x2 - x1) * sc, sh = (y2 - y1) * sc;
+          const c = COLS[it.label] || COLS.object;
+          const isS = it.id === mSelId;
+          ctx.fillStyle = c.f;
+          ctx.fillRect(sx, sy, sw, sh);
+          ctx.strokeStyle = isS ? "#fff" : c.s;
+          ctx.lineWidth = isS ? 2 : 1.3;
+          ctx.strokeRect(sx, sy, sw, sh);
+          ctx.font = "bold 10px sans-serif";
+          ctx.fillStyle = "rgba(10,12,18,0.85)";
+          ctx.fillRect(sx, sy >= 13 ? sy - 12 : sy + 1, 20, 11);
+          ctx.fillStyle = c.s;
+          ctx.fillText("#" + (idx + 1), sx + 3, (sy >= 13 ? sy - 12 : sy + 1) + 9);
+        });
+      };
+
+      const syncLayUI = () => {
+        const cur = readState(node);
+        const cnt = cur.layoutDraft?.items?.length || 0;
+        const baseTitle = cur.lang === "en" ? "Layout" : (cur.lang === "zh" ? "布局控制" : "Layout (Разметка)");
+        if (headSpan) headSpan.textContent = (cnt > 0 ? `${baseTitle} (${cnt})` : baseTitle) + " ▾";
+        const boxWord = cur.lang === "en" ? "Boxes" : (cur.lang === "zh" ? "框数" : "Рамок");
+        layInfo.textContent = `${cur.width || 1024}×${cur.height || 1024} • ${boxWord}: ${cnt}`;
+        clrLayBtn.title = cur.lang === "en" ? "Clear canvas" : (cur.lang === "zh" ? "清空画布" : "Очистить канвас");
+        openLayBtn.textContent = cur.lang === "en" ? "⛶ Expand" : (cur.lang === "zh" ? "⛶ 展开" : "⛶ Развернуть");
+        requestAnimationFrame(drawMini);
+      };
+      syncLayUI();
+      if (!node._aioI18nNodes) node._aioI18nNodes = [];
+      node._aioI18nNodes.push(syncLayUI);
+      if (headEl) headEl.addEventListener("click", () => setTimeout(syncLayUI, 20));
+
+      const toMiniPt = (e) => {
+        const d = mDraft || getSyncedDraft();
+        const r = mCv.getBoundingClientRect();
+        const px = Math.round(((e.clientX - r.left) - mGeom.ox) / Math.max(0.0001, mGeom.sc));
+        const py = Math.round(((e.clientY - r.top) - mGeom.oy) / Math.max(0.0001, mGeom.sc));
+        return [Math.max(0, Math.min(d.width, px)), Math.max(0, Math.min(d.height, py))];
+      };
+
+      mCv.onpointerdown = (e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        mDraft = getSyncedDraft();
+        const [cx, cy] = toMiniPt(e);
+        const tol = Math.max(12, Math.round(12 / Math.max(0.08, mGeom.sc)));
+        const sel = mDraft.items.find((x) => x.id === mSelId);
+        if (sel) {
+          const [x1, y1, x2, y2] = sel.bbox;
+          const hc = [["nw", x1, y1], ["ne", x2, y1], ["sw", x1, y2], ["se", x2, y2]].find(([, hx, hy]) => Math.abs(cx - hx) <= tol && Math.abs(cy - hy) <= tol);
+          if (hc) { mDrag = { m: "rs", c: hc[0], it: sel, o: [...sel.bbox] }; mCv.setPointerCapture(e.pointerId); return; }
+        }
+        for (let i = mDraft.items.length - 1; i >= 0; i--) {
+          const it = mDraft.items[i], [x1, y1, x2, y2] = it.bbox;
+          if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2) {
+            mSelId = it.id;
+            mDrag = { m: "mv", it, sx: cx, sy: cy, o: [...it.bbox] };
+            mCv.setPointerCapture(e.pointerId);
+            drawMini();
+            return;
+          }
+        }
+        const nb = { id: "box_" + Math.random().toString(36).slice(2, 10), label: "object", caption: "", text: "", bbox: [cx, cy, cx + 1, cy + 1], z_index: mDraft.items.length };
+        mDraft.items.push(nb);
+        mSelId = nb.id;
+        mDrag = { m: "cr", it: nb, sx: cx, sy: cy };
+        mCv.setPointerCapture(e.pointerId);
+        drawMini();
+      };
+
+      mCv.onpointermove = (e) => {
+        if (!mDrag || !mDraft) return;
+        e.stopPropagation();
+        const [cx, cy] = toMiniPt(e);
+        if (mDrag.m === "cr") {
+          mDrag.it.bbox = [Math.min(mDrag.sx, cx), Math.min(mDrag.sy, cy), Math.max(mDrag.sx + 2, cx), Math.max(mDrag.sy + 2, cy)];
+        } else if (mDrag.m === "mv") {
+          let dx = cx - mDrag.sx, dy = cy - mDrag.sy, [x1, y1, x2, y2] = mDrag.o;
+          dx = Math.max(-x1, Math.min(mDraft.width - x2, dx));
+          dy = Math.max(-y1, Math.min(mDraft.height - y2, dy));
+          mDrag.it.bbox = [x1 + dx, y1 + dy, x2 + dx, y2 + dy];
+        } else if (mDrag.m === "rs") {
+          let [x1, y1, x2, y2] = mDrag.o;
+          if (mDrag.c.includes("w")) x1 = Math.min(x2 - 4, cx);
+          if (mDrag.c.includes("e")) x2 = Math.max(x1 + 4, cx);
+          if (mDrag.c.includes("n")) y1 = Math.min(y2 - 4, cy);
+          if (mDrag.c.includes("s")) y2 = Math.max(y1 + 4, cy);
+          mDrag.it.bbox = [x1, y1, x2, y2];
+        }
+        drawMini();
+      };
+
+      mCv.onpointerup = (e) => {
+        if (!mDrag || !mDraft) return;
+        e.stopPropagation();
+        if (mDrag.m === "cr") {
+          const [x1, y1, x2, y2] = mDrag.it.bbox;
+          if (x2 - x1 < 4 || y2 - y1 < 4) { mDraft.items.pop(); mSelId = mDraft.items[0]?.id || null; }
+        }
+        mDrag = null;
+        const hasItems = mDraft.items.length > 0;
+        const togEl = wrap.querySelector(".aio-tog");
+        if (hasItems && togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+        writeState(node, { layoutDraft: hasItems ? mDraft : null, layoutOn: hasItems ? true : readState(node).layoutOn });
+        mDraft = null;
+        syncLayUI();
+      };
+
+      clrLayBtn.onclick = (e) => {
+        e.stopPropagation();
+        mDraft = null;
+        mSelId = null;
+        writeState(node, { layoutDraft: null });
+        syncLayUI();
+      };
+
+      openLayBtn.onclick = (e) => {
+        e.stopPropagation();
+        wrap.querySelector(".aio-acc-body")?.classList.remove("open");
+        const draft = getSyncedDraft();
+        const bgImg = node._aioRefPrev?.querySelector("img") || null;
+        openAioLayoutModal(draft, bgImg, (resDraft) => {
+const hasItems = resDraft.items.length > 0;
+const togEl = wrap.querySelector(".aio-tog");
+if (hasItems && togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+writeState(node, {
+layoutDraft: hasItems ? resDraft : null,
+layoutOn: hasItems ? true : readState(node).layoutOn,
+prompt: resDraft.summary_caption,
+});
+if (node._aioPromptEl) node._aioPromptEl.value = resDraft.summary_caption;
+syncLayUI();
+}, readState(node).lang);
+};
+return wrap;
+})(),
+(() => {
+const cInfo = el("div", "aio-lbl", "Y:25° P:15° D:1.0x R:0°");
+const distRow = el("div", "aio-row");
+distRow.style.gap = "6px";
+const distLbl = el("span", "aio-lbl", "DIST");
+distLbl.style.cssText = "flex:none;width:30px;";
+const distSl = document.createElement("input");
+distSl.type = "range"; distSl.min = "0.25"; distSl.max = "3.0"; distSl.step = "0.05";
+distSl.value = String(st.cam3dDist ?? 1.0);
+distSl.style.cssText = "flex:1;accent-color:var(--aio-acc);margin:0;cursor:pointer;";
+distRow.append(distLbl, distSl);
+const rollRow = el("div", "aio-row");
+rollRow.style.gap = "6px";
+const rollLbl = el("span", "aio-lbl", "ROLL");
+rollLbl.style.cssText = "flex:none;width:30px;";
+const rollSl = document.createElement("input");
+rollSl.type = "range"; rollSl.min = "-35"; rollSl.max = "35"; rollSl.step = "1";
+rollSl.value = String(st.cam3dRoll ?? 0);
+rollSl.style.cssText = "flex:1;accent-color:var(--aio-acc);margin:0;cursor:pointer;";
+rollRow.append(rollLbl, rollSl);
+const miniBox = el("div");
+miniBox.style.cssText = "width:100%;height:128px;background:radial-gradient(circle at 50% 42%, #171a24 0%, #090a0f 100%);border:1px solid var(--aio-brd);border-radius:6px;overflow:hidden;position:relative;";
+const cCv = el("canvas", "aio-cam3d-cv");
+cCv.style.cssText = "width:100%;height:100%;display:block;cursor:grab;";
+cCv.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); };
+miniBox.appendChild(cCv);
+const btnRow = el("div", "aio-row");
+btnRow.style.gap = "5px";
+const rstCamBtn = el("button", "aio-btn", "↺");
+rstCamBtn.title = "Сбросить ракурс (0° / 0° / 1.0x)";
+rstCamBtn.style.cssText = "padding:5px 9px;flex:none;";
+const expCamBtn = el("button", "aio-btn primary", "⛶ Развернуть");
+expCamBtn.style.cssText = "flex:1;padding:5px 8px;";
+btnRow.append(rstCamBtn, expCamBtn);
+const wrap = makeAccordion(node, "cam3d", !!st.cam3dOn, (v) => writeState(node, { cam3dOn: v }), [cInfo, distRow, rollRow, miniBox, btnRow], "tip_cam3d");
+const headEl = wrap.querySelector(".aio-acc-head");
+const headSpan = headEl?.querySelector("span");
+const drawMini3D = () => {
+const cur = readState(node);
+const r = cCv.getBoundingClientRect();
+const W = Math.max(160, Math.round(r.width || 220));
+const H = Math.max(110, Math.round(r.height || 128));
+if (cCv.width !== W || cCv.height !== H) { cCv.width = W; cCv.height = H; }
+const ctx = cCv.getContext("2d");
+ctx.clearRect(0, 0, W, H);
+const yawDeg = Number(cur.cam3dYaw ?? 25), pitchDeg = Number(cur.cam3dPitch ?? 15);
+const distVal = Math.max(0.25, Math.min(3.0, Number(cur.cam3dDist ?? 1.0))), rollDeg = Number(cur.cam3dRoll ?? 0);
+const yaw = (yawDeg * Math.PI) / 180, pitch = (pitchDeg * Math.PI) / 180, roll = (rollDeg * Math.PI) / 180;
+const proj = (x, y, z) => {
+const zn = -z;
+const x1 = x * Math.cos(yaw) - zn * Math.sin(yaw), z1 = x * Math.sin(yaw) + zn * Math.cos(yaw);
+const y2 = y * Math.cos(pitch) + z1 * Math.sin(pitch), z2 = -y * Math.sin(pitch) + z1 * Math.cos(pitch);
+const xr = x1 * Math.cos(roll) - y2 * Math.sin(roll), yr = x1 * Math.sin(roll) + y2 * Math.cos(roll);
+const sc = (Math.min(W, H) * 0.9) / Math.max(0.55, 4.3 * distVal + z2);
+return { sx: W * 0.5 + xr * sc, sy: H * 0.46 - yr * sc };
+};
+    const ln = (p1, p2, col, lw = 1) => {
+      const a = proj(p1[0], p1[1], p1[2]), b = proj(p2[0], p2[1], p2[2]);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke();
+    };
+    const lbl = (p3, txt, col) => {
+      const p = proj(p3[0], p3[1], p3[2]);
+      ctx.fillStyle = col; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(txt, p.sx, p.sy);
+    };
+    const g = 1.8, fY = -0.75, cY = 0.75;
+    for (let k = -g; k <= g + 0.01; k += 0.6) {
+      ln([k, fY, -g], [k, fY, g], "rgba(255,255,255,0.2)", 1);
+      ln([-g, fY, k], [g, fY, k], "rgba(255,255,255,0.2)", 1);
+    }
+    const s = 1.0, pts = [[-s, fY, -s], [s, fY, -s], [s, fY, s], [-s, fY, s], [-s, cY, -s], [s, cY, -s], [s, cY, s], [-s, cY, s]];
+    const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    edges.forEach(([i,j]) => ln(pts[i], pts[j], "rgba(255,255,255,0.24)", 1));
+    ln([-s, fY, s], [s, fY, s], "#38bdf8bb", 1.6); ln([-s, cY, s], [s, cY, s], "#38bdf8bb", 1.6);
+    ln([0, fY, 0], [0, fY, 1.95], "#38bdf8", 2);
+    lbl([0, fY, 2.2], "FRONT", "#38bdf8"); lbl([0, fY, -2.1], "BACK", "rgba(255,255,255,0.5)");
+    lbl([-2.1, fY, 0], "L", "#4ade80"); lbl([2.1, fY, 0], "R", "#fb923c");
+    };
+    const syncCamUI = () => {
+      const cur = readState(node);
+      const y = Math.round(cur.cam3dYaw ?? 25), p = Math.round(cur.cam3dPitch ?? 15), d = Number(cur.cam3dDist ?? 1.0).toFixed(2), r = Math.round(cur.cam3dRoll ?? 0);
+      const baseTitle = "3D Camera";
+      if (headSpan) headSpan.textContent = (cur.cam3dOn ? `${baseTitle} (${y}°/${p}°)` : baseTitle) + " ▾";
+      cInfo.textContent = `Y:${y}° P:${p}° D:${d}x R:${r}°`;
+      distSl.value = String(cur.cam3dDist ?? 1.0);
+      rollSl.value = String(cur.cam3dRoll ?? 0);
+      rstCamBtn.title = cur.lang === "en" ? "Reset angle (0° / 0° / 1.0x)" : (cur.lang === "zh" ? "重置视角 (0° / 0° / 1.0x)" : "Сбросить ракурс (0° / 0° / 1.0x)");
+      expCamBtn.textContent = cur.lang === "en" ? "⛶ Expand" : (cur.lang === "zh" ? "⛶ 展开" : "⛶ Развернуть");
+      requestAnimationFrame(drawMini3D);
+    };
+    distSl.oninput = () => {
+      const nd = Number(distSl.value);
+      const togEl = wrap.querySelector(".aio-tog");
+      if (togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+      writeState(node, { cam3dOn: true, cam3dDist: nd });
+      syncCamUI();
+    };
+    rollSl.oninput = () => {
+      const nr = Number(rollSl.value);
+      const togEl = wrap.querySelector(".aio-tog");
+      if (togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+      writeState(node, { cam3dOn: true, cam3dRoll: nr });
+      syncCamUI();
+    };
+    syncCamUI();
+    if (!node._aioI18nNodes) node._aioI18nNodes = [];
+    node._aioI18nNodes.push(syncCamUI);
+    if (headEl) headEl.addEventListener("click", () => setTimeout(syncCamUI, 20));
+let cDrag = null;
+cCv.onpointerdown = (e) => {
+if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+e.preventDefault(); e.stopPropagation();
+const cur = readState(node);
+const isTilt = e.button === 1 || e.button === 2 || e.shiftKey;
+cDrag = { tilt: isTilt, moved: false, x: e.clientX, y: e.clientY, yaw: Number(cur.cam3dYaw ?? 25), pitch: Number(cur.cam3dPitch ?? 15), roll: Number(cur.cam3dRoll ?? 0) };
+cCv.style.cursor = isTilt ? "ew-resize" : "grabbing";
+cCv.setPointerCapture(e.pointerId);
+};
+cCv.onpointermove = (e) => {
+if (!cDrag) return;
+e.stopPropagation();
+const dx = e.clientX - cDrag.x, dy = e.clientY - cDrag.y;
+if (Math.abs(dx) > 2 || Math.abs(dy) > 2) cDrag.moved = true;
+const togEl = wrap.querySelector(".aio-tog");
+if (togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+if (cDrag.tilt) {
+writeState(node, { cam3dOn: true, cam3dRoll: Math.max(-35, Math.min(35, Math.round(cDrag.roll + dx * 0.35))) });
+} else {
+let ny = Math.round(cDrag.yaw + dx * 0.6);
+while (ny > 180) ny -= 360;
+while (ny < -180) ny += 360;
+writeState(node, { cam3dOn: true, cam3dYaw: ny, cam3dPitch: Math.max(-90, Math.min(90, Math.round(cDrag.pitch + dy * 0.45))) });
+}
+syncCamUI();
+};
+cCv.onpointerup = (e) => {
+if (!cDrag) return;
+e.stopPropagation();
+if (cDrag.tilt && !cDrag.moved) writeState(node, { cam3dRoll: 0 });
+cDrag = null; cCv.style.cursor = "grab"; syncCamUI();
+};
+cCv.onwheel = (e) => {
+e.preventDefault(); e.stopPropagation();
+const cur = readState(node);
+const cd = Number(cur.cam3dDist ?? 1.0);
+const step = cd < 1.0 ? 0.05 : 0.12;
+const nd = Math.max(0.25, Math.min(3.0, Number((cd + (e.deltaY > 0 ? step : -step)).toFixed(2))));
+const togEl = wrap.querySelector(".aio-tog");
+if (togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+writeState(node, { cam3dOn: true, cam3dDist: nd });
+syncCamUI();
+};
+rstCamBtn.onclick = (e) => {
+e.stopPropagation();
+writeState(node, { cam3dYaw: 0, cam3dPitch: 0, cam3dDist: 1.0, cam3dRoll: 0 });
+syncCamUI();
+};
+expCamBtn.onclick = (e) => {
+e.stopPropagation();
+wrap.querySelector(".aio-acc-body")?.classList.remove("open");
+openAioCam3DModal(node, () => {
+const togEl = wrap.querySelector(".aio-tog");
+if (readState(node).cam3dOn && togEl && !togEl.classList.contains("on")) togEl.classList.add("on");
+syncCamUI();
+});
+};
+return wrap;
+})()
+);
+col.appendChild(gAcc);
 
   const clrBox = el("div", "aio-row");
   clrBox.style.justifyContent = "space-between";
@@ -1356,11 +1902,12 @@ function buildCol2(node, st, lists) {
   refBox.style.gridTemplateColumns = "1fr 102px";
   refBox.style.gap = "6px";
   refBox.style.flex = "none";
-  refBox.style.height = "108px";
+  refBox.style.height = "98px";
   refBox.style.minHeight = "0";
   refBox.style.alignItems = "stretch";
 
   const refPrev = el("div", "aio-prev");
+  node._aioRefPrev = refPrev;
   refPrev.style.minHeight = "64px";
   refPrev.style.height = "100%";
   refPrev.style.cursor = "pointer";
@@ -1492,10 +2039,249 @@ function buildCol2(node, st, lists) {
   };
   refBox.append(refPrev, refCtrlCol, fileInp);
   const gMonRef = el("div", "aio-grp");
-  gMonRef.style.gap = "14px";
+  gMonRef.style.gap = "6px";
   gMonRef.append(mon, refBox);
   col.appendChild(gMonRef);
   return col;
+}
+function openAioLayoutModal(draft, bgImg, onSave, lang) {
+  const L = ({
+    en: { imp: "📥 Import", exp: "📤 Export", clr: "🗑 Clear", ok: "✓ Apply", scene: "Scene", sPh: "Overall scene description...", bg: "BG", clamp: "Clamp", num: "#", fill: "Fill", capPh: "Object description...", txtPh: "Text content...", paste: "Paste layout JSON:", copied: "JSON copied.", err: "Error: " },
+    zh: { imp: "📥 导入", exp: "📤 导出", clr: "🗑 清空", ok: "✓ 应用", scene: "场景", sPh: "整体场景描述...", bg: "背景", clamp: "边界", num: "编号", fill: "填充", capPh: "物体描述...", txtPh: "文字内容...", paste: "粘贴布局 JSON:", copied: "JSON 已复制。", err: "错误: " },
+  })[lang] || { imp: "📥 Импорт", exp: "📤 Экспорт", clr: "🗑 Очистить", ok: "✓ Применить", scene: "Сцена", sPh: "Общее описание сцены...", bg: "Фон", clamp: "Границы", num: "№", fill: "Заливка", capPh: "Описание объекта...", txtPh: "Текст надписи...", paste: "Вставьте JSON разметки:", copied: "JSON скопирован.", err: "Ошибка: " };
+  const COLS = { object: { s: "#38bdf8", f: "rgba(56,189,248,0.18)" }, character: { s: "#f66744", f: "rgba(246,103,68,0.18)" }, text: { s: "#4ade80", f: "rgba(74,222,128,0.18)" } };
+  const uid = () => "box_" + Math.random().toString(36).slice(2, 10);
+  let selId = draft.items[0]?.id || null, undo = [], redo = [], geom = { ox: 0, oy: 0, sc: 1 }, drag = null, warn = "";
+  const opts = { bg: true, clamp: true, num: true, fill: true };
+  const pushH = () => { undo.push(JSON.stringify(draft)); if (undo.length > 40) undo.shift(); redo = []; };
+
+  const bg = el("div", "aio-le-bg"), modal = el("div", "aio-le-modal"), hdr = el("div", "aio-le-hdr");
+  hdr.innerHTML = `<strong style="font-size:13px;">MOSS Layout Editor (${draft.width}×${draft.height})</strong>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button class="aio-le-btn" data-a="undo">↶</button><button class="aio-le-btn" data-a="redo">↷</button>
+      <button class="aio-le-btn" data-a="imp">${L.imp}</button><button class="aio-le-btn" data-a="exp">${L.exp}</button>
+      <button class="aio-le-btn dng" data-a="clr">${L.clr}</button>
+      <button class="aio-le-btn acc" data-a="ok">${L.ok}</button><button class="aio-le-btn" data-a="x">✕</button>
+    </div>`;
+  const body = el("div", "aio-le-body"), stage = el("div", "aio-le-stage"), cv = document.createElement("canvas"), side = el("div", "aio-le-side");
+  stage.appendChild(cv); body.append(stage, side); modal.append(hdr, body); bg.appendChild(modal); document.body.appendChild(bg);
+
+  const redraw = () => {
+    const r = cv.getBoundingClientRect(), W = Math.max(200, Math.round(r.width || 600)), H = Math.max(200, Math.round(r.height || 500));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, W, H);
+    const sc = Math.min((W - 24) / draft.width, (H - 24) / draft.height), rw = draft.width * sc, rh = draft.height * sc, ox = (W - rw) * 0.5, oy = (H - rh) * 0.5;
+    geom = { ox, oy, sc };
+    ctx.fillStyle = "#161922"; ctx.fillRect(ox, oy, rw, rh);
+    if (bgImg && opts.bg) ctx.drawImage(bgImg, ox, oy, rw, rh);
+    ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.strokeRect(ox, oy, rw, rh);
+    draft.items.forEach((it, idx) => {
+      const [x1, y1, x2, y2] = it.bbox, sx = ox + x1 * sc, sy = oy + y1 * sc, sw = (x2 - x1) * sc, sh = (y2 - y1) * sc, c = COLS[it.label] || COLS.object, isS = it.id === selId;
+      if (opts.fill) { ctx.fillStyle = c.f; ctx.fillRect(sx, sy, sw, sh); }
+      ctx.strokeStyle = isS ? "#fff" : c.s; ctx.lineWidth = isS ? 2.2 : 1.4; ctx.strokeRect(sx, sy, sw, sh);
+      if (opts.num) { ctx.font = "bold 11px sans-serif"; ctx.fillStyle = "rgba(10,12,18,0.85)"; ctx.fillRect(sx, sy >= 16 ? sy - 15 : sy + 2, 24, 14); ctx.fillStyle = c.s; ctx.fillText("#" + (idx + 1), sx + 4, (sy >= 16 ? sy - 15 : sy + 2) + 11); }
+      if (isS) { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#f66744"; new Array([sx, sy], [sx + sw, sy], [sx, sy + sh], [sx + sw, sy + sh]).forEach(([hx, hy]) => { ctx.fillRect(hx - 3, hy - 3, 6, 6); ctx.strokeRect(hx - 3, hy - 3, 6, 6); }); }
+    });
+  };
+
+  const renderSide = () => {
+    side.innerHTML = "";
+    if (warn) { const wb = el("div", "aio-le-warn", warn); side.appendChild(wb); }
+    const gCard = el("div", "aio-le-card");
+    gCard.innerHTML = `<div style="font-size:11px;font-weight:600;color:#a1a1aa;">${L.scene} (${draft.width}×${draft.height})</div>
+      <textarea class="aio-le-ta" rows="2" placeholder="${L.sPh}">${draft.summary_caption}</textarea>
+      <div style="display:flex;gap:8px;font-size:11px;">
+        <label><input type="checkbox" data-o="bg" ${opts.bg ? "checked" : ""}/> ${L.bg}</label>
+        <label><input type="checkbox" data-o="clamp" ${opts.clamp ? "checked" : ""}/> ${L.clamp}</label>
+        <label><input type="checkbox" data-o="num" ${opts.num ? "checked" : ""}/> ${L.num}</label>
+        <label><input type="checkbox" data-o="fill" ${opts.fill ? "checked" : ""}/> ${L.fill}</label>
+      </div>`;
+    gCard.querySelector("textarea").oninput = (e) => { draft.summary_caption = e.target.value; };
+    gCard.querySelectorAll("[data-o]").forEach((cb) => { cb.onchange = () => { opts[cb.dataset.o] = cb.checked; redraw(); }; });
+    side.appendChild(gCard);
+
+    draft.items.forEach((it, idx) => {
+      const c = el("div", "aio-le-card" + (it.id === selId ? " active" : ""));
+      const [x1, y1, x2, y2] = it.bbox;
+      c.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:11px;">#${idx + 1} (${x2 - x1}×${y2 - y1})</strong>
+          <div style="display:flex;gap:3px;">
+            <button class="aio-le-btn" data-mv="-1">↑</button><button class="aio-le-btn" data-mv="1">↓</button>
+            <button class="aio-le-btn" data-dup="1">⧉</button><button class="aio-le-btn dng" data-del="1">✕</button>
+          </div>
+        </div>
+        <select class="aio-le-sel">
+          <option value="object" ${it.label === "object" ? "selected" : ""}>object</option>
+          <option value="character" ${it.label === "character" ? "selected" : ""}>character</option>
+          <option value="text" ${it.label === "text" ? "selected" : ""}>text</option>
+        </select>
+        <input class="aio-le-inp" data-cap="1" placeholder="${L.capPh}" value="${it.caption.replace(/"/g, "&quot;")}" />
+        ${it.label === "text" ? `<input class="aio-le-inp" data-txt="1" placeholder="${L.txtPh}" value="${it.text.replace(/"/g, "&quot;")}" />` : ""}`;
+      c.onclick = (e) => { if (["INPUT", "SELECT", "BUTTON"].includes(e.target.tagName)) return; selId = it.id; redraw(); renderSide(); };
+      c.querySelector("select").onchange = (e) => { pushH(); it.label = e.target.value; if (it.label !== "text") it.text = ""; redraw(); renderSide(); };
+      c.querySelector("[data-cap]").oninput = (e) => { it.caption = e.target.value; };
+      const ti = c.querySelector("[data-txt]"); if (ti) ti.oninput = (e) => { it.text = e.target.value; };
+      c.querySelectorAll("[data-mv]").forEach((b) => { b.onclick = () => { const ni = idx + Number(b.dataset.mv); if (ni < 0 || ni >= draft.items.length) return; pushH(); const t = draft.items[idx]; draft.items[idx] = draft.items[ni]; draft.items[ni] = t; redraw(); renderSide(); }; });
+      c.querySelector("[data-dup]").onclick = () => { pushH(); const cp = { ...it, id: uid(), bbox: [Math.min(draft.width - 20, x1 + 20), Math.min(draft.height - 20, y1 + 20), Math.min(draft.width, x2 + 20), Math.min(draft.height, y2 + 20)] }; draft.items.splice(idx + 1, 0, cp); selId = cp.id; redraw(); renderSide(); };
+      c.querySelector("[data-del]").onclick = () => { pushH(); draft.items.splice(idx, 1); if (selId === it.id) selId = draft.items[0]?.id || null; redraw(); renderSide(); };
+      side.appendChild(c);
+    });
+  };
+
+  const toCv = (e) => {
+    const r = cv.getBoundingClientRect(), px = Math.round(((e.clientX - r.left) - geom.ox) / Math.max(0.0001, geom.sc)), py = Math.round(((e.clientY - r.top) - geom.oy) / Math.max(0.0001, geom.sc));
+    return opts.clamp ? [Math.max(0, Math.min(draft.width, px)), Math.max(0, Math.min(draft.height, py))] : [px, py];
+  };
+  cv.onpointerdown = (e) => {
+    if (e.button !== 0) return; const [cx, cy] = toCv(e), tol = Math.max(8, Math.round(10 / Math.max(0.1, geom.sc))), sel = draft.items.find((x) => x.id === selId);
+    if (sel) { const [x1, y1, x2, y2] = sel.bbox, hc = [["nw", x1, y1], ["ne", x2, y1], ["sw", x1, y2], ["se", x2, y2]].find(([, hx, hy]) => Math.abs(cx - hx) <= tol && Math.abs(cy - hy) <= tol); if (hc) { pushH(); drag = { m: "rs", c: hc[0], it: sel, o: [...sel.bbox] }; cv.setPointerCapture(e.pointerId); return; } }
+    for (let i = draft.items.length - 1; i >= 0; i--) { const it = draft.items[i], [x1, y1, x2, y2] = it.bbox; if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2) { selId = it.id; pushH(); drag = { m: "mv", it, sx: cx, sy: cy, o: [...it.bbox] }; cv.setPointerCapture(e.pointerId); redraw(); renderSide(); return; } }
+    pushH(); const nb = { id: uid(), label: "object", caption: "", text: "", bbox: [cx, cy, cx + 1, cy + 1], z_index: draft.items.length }; draft.items.push(nb); selId = nb.id; drag = { m: "cr", it: nb, sx: cx, sy: cy }; cv.setPointerCapture(e.pointerId); redraw(); renderSide();
+  };
+  cv.onpointermove = (e) => {
+    if (!drag) return; const [cx, cy] = toCv(e);
+    if (drag.m === "cr") drag.it.bbox = [Math.min(drag.sx, cx), Math.min(drag.sy, cy), Math.max(drag.sx + 2, cx), Math.max(drag.sy + 2, cy)];
+    else if (drag.m === "mv") { let dx = cx - drag.sx, dy = cy - drag.sy, [x1, y1, x2, y2] = drag.o; if (opts.clamp) { dx = Math.max(-x1, Math.min(draft.width - x2, dx)); dy = Math.max(-y1, Math.min(draft.height - y2, dy)); } drag.it.bbox = [x1 + dx, y1 + dy, x2 + dx, y2 + dy]; }
+    else if (drag.m === "rs") { let [x1, y1, x2, y2] = drag.o; if (drag.c.includes("w")) x1 = Math.min(x2 - 4, cx); if (drag.c.includes("e")) x2 = Math.max(x1 + 4, cx); if (drag.c.includes("n")) y1 = Math.min(y2 - 4, cy); if (drag.c.includes("s")) y2 = Math.max(y1 + 4, cy); drag.it.bbox = [x1, y1, x2, y2]; }
+    redraw();
+  };
+  cv.onpointerup = () => { if (drag?.m === "cr") { const [x1, y1, x2, y2] = drag.it.bbox; if (x2 - x1 < 4 || y2 - y1 < 4) { draft.items.pop(); selId = draft.items[0]?.id || null; } } drag = null; redraw(); renderSide(); };
+
+  const close = () => { window.removeEventListener("keydown", onK); bg.remove(); };
+  const onK = (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey && redo.length) { undo.push(JSON.stringify(draft)); draft = JSON.parse(redo.pop()); } else if (!e.shiftKey && undo.length) { redo.push(JSON.stringify(draft)); draft = JSON.parse(undo.pop()); } redraw(); renderSide(); }
+    else if (e.key === "Delete" && selId) { e.preventDefault(); pushH(); draft.items = draft.items.filter((x) => x.id !== selId); selId = draft.items[0]?.id || null; redraw(); renderSide(); }
+  };
+  window.addEventListener("keydown", onK);
+
+  hdr.querySelectorAll("[data-a]").forEach((b) => {
+    b.onclick = () => {
+      const a = b.dataset.a;
+      if (a === "x") close();
+      else if (a === "undo" && undo.length) { redo.push(JSON.stringify(draft)); draft = JSON.parse(undo.pop()); redraw(); renderSide(); }
+      else if (a === "redo" && redo.length) { undo.push(JSON.stringify(draft)); draft = JSON.parse(redo.pop()); redraw(); renderSide(); }
+      else if (a === "clr") { pushH(); draft.items = []; selId = null; redraw(); renderSide(); }
+      else if (a === "exp") { navigator.clipboard?.writeText(JSON.stringify(draft, null, 2)); warn = L.copied; renderSide(); }
+      else if (a === "imp") { const raw = prompt(L.paste); if (raw) { try { const p = JSON.parse(raw); pushH(); draft.items = Array.isArray(p.items) ? p.items : []; if (p.summary_caption) draft.summary_caption = p.summary_caption; selId = draft.items[0]?.id || null; warn = ""; redraw(); renderSide(); } catch (err) { warn = L.err + err.message; renderSide(); } } }
+      else if (a === "ok") { draft.items.forEach((it, i) => { it.z_index = i; }); onSave(draft); close(); }
+    };
+  });
+  renderSide(); setTimeout(redraw, 30);
+}
+function openAioCam3DModal(node, onSync) {
+  const lang = readState(node).lang;
+  const L = ({
+    en: { rst: "↺ Reset (0°)", ok: "✓ Apply", yaw: "Azimuth (Yaw °)", pitch: "Elevation (Pitch °)", dist: "Distance (Dist x)", roll: "Horizon (Roll °)" },
+    zh: { rst: "↺ 重置 (0°)", ok: "✓ 应用", yaw: "方位角 (Yaw °)", pitch: "俯仰角 (Pitch °)", dist: "距离 (Dist x)", roll: "地平线 (Roll °)" },
+  })[lang] || { rst: "↺ Сброс (0°)", ok: "✓ Применить", yaw: "Азимут (Yaw °)", pitch: "Высота (Pitch °)", dist: "Дистанция (Dist x)", roll: "Горизонт (Roll °)" };
+  const bg = el("div", "aio-le-bg"), modal = el("div", "aio-le-modal"), hdr = el("div", "aio-le-hdr");
+  modal.style.width = "min(1080px, 94vw)"; modal.style.height = "min(740px, 90vh)";
+  hdr.innerHTML = `<strong style="font-size:13px;">3D Camera Panorama Studio</strong>
+    <div style="display:flex;gap:6px;">
+      <button class="aio-le-btn" data-a="rst">${L.rst}</button>
+      <button class="aio-le-btn acc" data-a="ok">${L.ok}</button>
+    </div>`;
+  const body = el("div", "aio-le-body"), stage = el("div", "aio-le-stage"), cv = document.createElement("canvas"), side = el("div", "aio-le-side");
+  side.style.width = "310px";
+  stage.appendChild(cv); body.append(stage, side); modal.append(hdr, body); bg.appendChild(modal); document.body.appendChild(bg);
+
+  const mkSl = (lblTxt, min, max, step, prop) => {
+    const box = el("div", "aio-le-card");
+    const top = el("div", "aio-row"); top.style.justifyContent = "space-between";
+    const valEl = el("strong", null, String(readState(node)[prop] ?? 0)); valEl.style.fontSize = "11px";
+    top.append(el("span", null, lblTxt), valEl);
+    const sl = document.createElement("input"); sl.type = "range"; sl.min = min; sl.max = max; sl.step = step; sl.value = readState(node)[prop] ?? 0; sl.style.accentColor = "#f66744";
+    sl.oninput = () => { const v = Number(sl.value); valEl.textContent = String(v); writeState(node, { cam3dOn: true, [prop]: v }); drawFull3D(); };
+    box.append(top, sl);
+    return { box, sl, valEl };
+  };
+  const sYaw = mkSl(L.yaw, -180, 180, 1, "cam3dYaw");
+  const sPitch = mkSl(L.pitch, -90, 90, 1, "cam3dPitch");
+  const sDist = mkSl(L.dist, 0.25, 3.0, 0.05, "cam3dDist");
+  const sRoll = mkSl(L.roll, -35, 35, 1, "cam3dRoll");
+  side.append(sYaw.box, sPitch.box, sDist.box, sRoll.box);
+
+  const drawFull3D = () => {
+    const cur = readState(node);
+    const r = cv.getBoundingClientRect(), W = Math.max(260, Math.round(r.width || 680)), H = Math.max(220, Math.round(r.height || 620));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, W, H);
+    const yawDeg = Number(cur.cam3dYaw ?? 25), pitchDeg = Number(cur.cam3dPitch ?? 15);
+    const distVal = Math.max(0.25, Math.min(3.0, Number(cur.cam3dDist ?? 1.0))), rollDeg = Number(cur.cam3dRoll ?? 0);
+    const yaw = (yawDeg * Math.PI) / 180, pitch = (pitchDeg * Math.PI) / 180, roll = (rollDeg * Math.PI) / 180;
+    const acc = cur.accentColor || "#f66744";
+
+    const proj = (x, y, z) => {
+      const zn = -z;
+      const x1 = x * Math.cos(yaw) - zn * Math.sin(yaw), z1 = x * Math.sin(yaw) + zn * Math.cos(yaw);
+      const y2 = y * Math.cos(pitch) + z1 * Math.sin(pitch), z2 = -y * Math.sin(pitch) + z1 * Math.cos(pitch);
+      const xr = x1 * Math.cos(roll) - y2 * Math.sin(roll), yr = x1 * Math.sin(roll) + y2 * Math.cos(roll);
+      const sc = (Math.min(W, H) * 0.92) / Math.max(0.55, 4.3 * distVal + z2);
+      return { sx: W * 0.5 + xr * sc, sy: H * 0.46 - yr * sc };
+    };
+    const ln = (p1, p2, col, lw = 1) => {
+      const a = proj(p1[0], p1[1], p1[2]), b = proj(p2[0], p2[1], p2[2]);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke();
+    };
+    const lbl = (p3, txt, col, f = "bold 11px sans-serif") => {
+      const p = proj(p3[0], p3[1], p3[2]);
+      ctx.fillStyle = col; ctx.font = f; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(txt, p.sx, p.sy);
+    };
+    const g = 2.0, fY = -0.8, cY = 0.8;
+    for (let k = -g; k <= g + 0.01; k += 0.4) {
+      const ax = Math.abs(k) < 0.01;
+      ln([k, fY, -g], [k, fY, g], ax ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.2)", ax ? 1.5 : 1);
+      ln([-g, fY, k], [g, fY, k], ax ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.2)", ax ? 1.5 : 1);
+    }
+    const s = 1.1, pts = [[-s, fY, -s], [s, fY, -s], [s, fY, s], [-s, fY, s], [-s, cY, -s], [s, cY, -s], [s, cY, s], [-s, cY, s]];
+    [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]].forEach(([i,j]) => ln(pts[i], pts[j], "rgba(255,255,255,0.22)", 1.1));
+    ln([-s, fY, s], [s, fY, s], "#38bdf8aa", 1.8); ln([-s, cY, s], [s, cY, s], "#38bdf8aa", 1.8);
+    ln([0, fY, 0], [0, fY, 2.05], "#38bdf8", 2.2);
+    lbl([0, fY, 2.28], "FRONT", "#38bdf8"); lbl([0, fY, -2.22], "BACK", "rgba(255,255,255,0.55)");
+    lbl([-2.22, fY, 0], "LEFT", "#4ade80"); lbl([2.22, fY, 0], "RIGHT", "#fb923c");
+    lbl([0, cY + 0.35, 0], "TOP", acc);
+  };
+
+  let drag = null;
+  cv.onpointerdown = (e) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    const cur = readState(node);
+    drag = { btn: e.button, x: e.clientX, y: e.clientY, yaw: Number(cur.cam3dYaw ?? 25), pitch: Number(cur.cam3dPitch ?? 15), roll: Number(cur.cam3dRoll ?? 0) };
+    cv.setPointerCapture(e.pointerId);
+  };
+  cv.onpointermove = (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (drag.btn === 1) {
+      const nr = Math.max(-35, Math.min(35, Math.round(drag.roll + dx * 0.35)));
+      sRoll.sl.value = nr; sRoll.valEl.textContent = String(nr); writeState(node, { cam3dOn: true, cam3dRoll: nr });
+    } else {
+      let ny = Math.round(drag.yaw + dx * 0.55); while (ny > 180) ny -= 360; while (ny < -180) ny += 360;
+      const np = Math.max(-90, Math.min(90, Math.round(drag.pitch + dy * 0.4)));
+      sYaw.sl.value = ny; sYaw.valEl.textContent = String(ny); sPitch.sl.value = np; sPitch.valEl.textContent = String(np);
+      writeState(node, { cam3dOn: true, cam3dYaw: ny, cam3dPitch: np });
+    }
+    drawFull3D();
+  };
+  cv.onpointerup = () => { drag = null; };
+  cv.onwheel = (e) => {
+    e.preventDefault();
+    const cd = Number(readState(node).cam3dDist ?? 1.0), nd = Math.max(0.25, Math.min(3.0, Number((cd + (e.deltaY > 0 ? 0.1 : -0.1)).toFixed(2))));
+    sDist.sl.value = nd; sDist.valEl.textContent = String(nd); writeState(node, { cam3dOn: true, cam3dDist: nd }); drawFull3D();
+  };
+
+  hdr.querySelectorAll("[data-a]").forEach((b) => {
+    b.onclick = () => {
+      if (b.dataset.a === "rst") {
+        writeState(node, { cam3dYaw: 0, cam3dPitch: 0, cam3dDist: 1.0, cam3dRoll: 0 });
+        sYaw.sl.value = 0; sYaw.valEl.textContent = "0"; sPitch.sl.value = 0; sPitch.valEl.textContent = "0";
+        sDist.sl.value = 1.0; sDist.valEl.textContent = "1"; sRoll.sl.value = 0; sRoll.valEl.textContent = "0";
+        drawFull3D();
+      } else { bg.remove(); onSync(); }
+    };
+  });
+  setTimeout(drawFull3D, 30);
 }
 
 function buildCol3(node, st, lists) {
@@ -1653,10 +2439,9 @@ function buildCol3(node, st, lists) {
     styleBody.classList.toggle("open", !wasOpen);
   };
   styleBody.onclick = (e) => e.stopPropagation();
-
   llmBox.append(styleBtn, llmCfgBtn, llmBtn);
-  pHead.append(llmBox, llmBody, styleBody);
 
+  pHead.append(llmBox, llmBody, styleBody);
   col.append(pHead, txt);
 
   const genBtn = bindText(node, el("button", "aio-btn primary"), "runGen");
@@ -1675,22 +2460,18 @@ function buildCol3(node, st, lists) {
       aioNotify(node, tr(cur, "errNoVae"), "warn");
       return;
     }
-
     const mLow = cur.model.toLowerCase();
     const cLow = cur.clip.toLowerCase();
-    const vLow = cur.vae.toLowerCase();
-
     if ((cur.isGGUF && !mLow.endsWith(".gguf")) || (!cur.isGGUF && mLow.endsWith(".gguf")) ||
         (cur.isClipGGUF && !cLow.endsWith(".gguf")) || (!cur.isClipGGUF && cLow.endsWith(".gguf"))) {
       aioNotify(node, tr(cur, "errMismatchGguf"), "error");
       return;
     }
-
     if (node._aioToastWrap) node._aioToastWrap.innerHTML = "";
     app.queuePrompt?.(0);
   };
-
   col.appendChild(genBtn);
+
   const negWrap = el("div", "aio-acc-wrap");
   const negHead = el("div", "aio-acc-head");
   let negOpen = false;
@@ -1699,10 +2480,10 @@ function buildCol3(node, st, lists) {
     negTitle.textContent = tr(readState(node), "negPrompt") + (negOpen ? " ▾" : " ▸");
   };
   syncNegTitle();
-  if (!node._aioI18nNodes) node._aioI18nNodes = [];
   node._aioI18nNodes.push(syncNegTitle);
 
   negHead.appendChild(negTitle);
+
   const negBody = el("div", "aio-acc-body");
   const negTxt = bindText(node, el("textarea", "aio-txt"), "negPh", "placeholder");
   negTxt.style.minHeight = "44px";
@@ -1823,13 +2604,14 @@ function buildCol3(node, st, lists) {
     node._aioRenderHist();
   };
 
+  node._aioCloseHist = () => {
+    if (histWrap.classList.contains("expanded")) setExpanded(false);
+  };
   moreBtn.onclick = (e) => {
     e.stopPropagation();
     setExpanded(!histWrap.classList.contains("expanded"));
   };
-  histWrap.onmouseleave = () => {
-    if (histWrap.classList.contains("expanded")) setExpanded(false);
-  };
+  histWrap.onclick = (e) => e.stopPropagation();
 
   node._aioPushSeed = (seedVal) => {
     const clean = Number(seedVal);
@@ -1886,7 +2668,13 @@ function buildCol3(node, st, lists) {
       const empty = el("div", "aio-hist-item empty", "none");
       hist.appendChild(empty);
     }
+    if (isExp) {
+      hist.appendChild(moreBtn);
+    } else if (moreBtn.parentNode !== histWrap) {
+      histWrap.appendChild(moreBtn);
+    }
   };
+
   node._aioRenderHist();
   col.appendChild(histWrap);
 
@@ -1974,7 +2762,16 @@ function buildCol3(node, st, lists) {
 }
 function buildCol4(node, st) {
   const col = el("div", "aio-col");
-  col.appendChild(bindText(node, el("div", "aio-lbl"), "saveImg"));
+
+  const tabBar = el("div", "aio-row");
+  tabBar.style.gap = "5px";
+  const tabSave = bindText(node, el("button", "aio-btn"), "saveImg");
+  const tabCmp = bindText(node, el("button", "aio-btn"), "cmpTitle");
+  tabSave.style.cssText = "flex:1;padding:4px 8px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;";
+  tabCmp.style.cssText = "flex:1;padding:4px 8px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;";
+  tabBar.append(tabSave, tabCmp);
+  col.appendChild(tabBar);
+
   const saveWrap = el("div");
   saveWrap.style.cssText = "flex:1;min-height:80px;display:flex;flex-direction:column;";
   const savePrev = el("div", "aio-prev");
@@ -1987,7 +2784,69 @@ function buildCol4(node, st) {
   node._aioSavePrev = savePrev;
   node._aioSaveDim = saveDim;
   saveWrap.append(savePrev, saveDim);
-  col.appendChild(saveWrap);
+
+  const cmpWrap = el("div");
+  cmpWrap.style.cssText = "flex:1;min-height:80px;display:none;flex-direction:column;";
+  const cmp = el("div", "aio-cmp");
+  const before = bindText(node, el("div", "aio-cmp-before"), "cmpBefore");
+  const after = bindText(node, el("div", "aio-cmp-after"), "cmpAfter");
+  const line = el("div", "aio-cmp-line");
+  const knob = el("div", "aio-cmp-knob", "↔");
+  line.appendChild(knob);
+  cmp.append(before, after, line);
+  node._aioBeforeEl = before;
+  node._aioAfterEl = after;
+
+  const setSplit = (pct) => {
+    const p = Math.max(0, Math.min(100, pct));
+    after.style.clipPath = "inset(0 0 0 " + p + "%)";
+    line.style.left = p + "%";
+    writeState(node, { comparePos: p });
+  };
+  setSplit(st.comparePos ?? 50);
+
+  let dragging = false;
+  cmp.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    cmp.setPointerCapture(e.pointerId);
+    const r = cmp.getBoundingClientRect();
+    setSplit(((e.clientX - r.left) / r.width) * 100);
+  };
+  cmp.onpointermove = (e) => {
+    if (!dragging) return;
+    const r = cmp.getBoundingClientRect();
+    setSplit(((e.clientX - r.left) / r.width) * 100);
+  };
+  cmp.onpointerup = () => { dragging = false; };
+
+  const dimSplit = el("div", "aio-dim-split");
+  const dimBef = el("div", null, "— × —");
+  const dimAft = el("div", null, "— × —");
+  dimSplit.append(dimBef, dimAft);
+  node._aioDimBef = dimBef;
+  node._aioDimAft = dimAft;
+  cmpWrap.append(cmp, dimSplit);
+
+  const switchViewTab = (mode) => {
+    const isCmp = mode === "cmp";
+    saveWrap.style.display = isCmp ? "none" : "flex";
+    cmpWrap.style.display = isCmp ? "flex" : "none";
+    [tabSave, tabCmp].forEach((b, idx) => {
+      const active = (idx === 0 && !isCmp) || (idx === 1 && isCmp);
+      b.classList.toggle("active", active);
+      b.style.borderColor = active ? "var(--aio-acc)" : "";
+      b.style.background = active ? "rgba(var(--aio-acc-rgb),.22)" : "";
+      b.style.color = active ? "#fff" : "";
+    });
+    writeState(node, { viewTab: mode });
+  };
+  tabSave.onclick = () => switchViewTab("save");
+  tabCmp.onclick = () => switchViewTab("cmp");
+  switchViewTab(st.viewTab || "save");
+
+  col.append(saveWrap, cmpWrap);
+
   const saveCfgWrap = el("div", "aio-acc-wrap");
   saveCfgWrap.style.position = "static";
   const saveCfgHead = el("button", "aio-btn", "⚙");
@@ -2049,6 +2908,7 @@ function buildCol4(node, st) {
   };
   saveCfgBody.onclick = (e) => e.stopPropagation();
   saveCfgWrap.append(saveCfgHead, saveCfgBody);
+
   const btnRow = el("div", "aio-row");
   btnRow.style.position = "relative";
   btnRow.style.gap = "4px";
@@ -2062,7 +2922,6 @@ function buildCol4(node, st) {
       aioNotify(node, tr(curSvr, "errNotSeedvr2"), "warn");
       return;
     }
-
     if (!info) {
       const old = upBtn.textContent;
       upBtn.textContent = tr(readState(node), "noPhoto");
@@ -2112,6 +2971,7 @@ function buildCol4(node, st) {
       upBtn.disabled = false;
     }
   };
+
   const saveBtn = el("button", "aio-btn", "💾");
   saveBtn.style.padding = "5px 8px";
   saveBtn.onclick = async () => {
@@ -2153,81 +3013,34 @@ function buildCol4(node, st) {
         await writable.close();
       } else {
         const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = suggestedName;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      }
-      const old = saveBtn.textContent;
-      saveBtn.style.background = "#3ec371";
-      saveBtn.style.borderColor = "#3ec371";
-      saveBtn.style.color = "#fff";
-      saveBtn.textContent = "✓";
-      setTimeout(() => {
-        saveBtn.style.background = "";
-        saveBtn.style.borderColor = "";
-        saveBtn.style.color = "";
-        saveBtn.textContent = old;
-      }, 1200);
-    } catch (err) {
-      if (err?.name !== "AbortError") {
-        const old = saveBtn.textContent;
-        saveBtn.textContent = "!";
-        setTimeout(() => { saveBtn.textContent = old; }, 1200);
-      }
-    }
-  };
-  btnRow.append(saveCfgWrap, upBtn, saveBtn);
-  col.appendChild(btnRow);
-  return col;
+a.href = URL.createObjectURL(blob);
+a.download = suggestedName;
+a.click();
+setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-
-function buildCol5(node, st) {
-  const col = el("div", "aio-col");
-  col.appendChild(bindText(node, el("div", "aio-lbl"), "cmpTitle"));
-  const cmp = el("div", "aio-cmp");
-  const before = bindText(node, el("div", "aio-cmp-before"), "cmpBefore");
-  const after = bindText(node, el("div", "aio-cmp-after"), "cmpAfter");
-  const line = el("div", "aio-cmp-line");
-  const knob = el("div", "aio-cmp-knob", "↔");
-  line.appendChild(knob);
-  cmp.append(before, after, line);
-  node._aioBeforeEl = before;
-  node._aioAfterEl = after;
-  const setSplit = (pct) => {
-    const p = Math.max(0, Math.min(100, pct));
-    after.style.clipPath = "inset(0 0 0 " + p + "%)";
-    line.style.left = p + "%";
-    writeState(node, { comparePos: p });
-  };
-  setSplit(st.comparePos ?? 50);
-  let dragging = false;
-  cmp.onpointerdown = (e) => {
-    if (e.button !== 0) return;
-    dragging = true;
-    cmp.setPointerCapture(e.pointerId);
-    const r = cmp.getBoundingClientRect();
-    setSplit(((e.clientX - r.left) / r.width) * 100);
-  };
-  cmp.onpointermove = (e) => {
-    if (!dragging) return;
-    const r = cmp.getBoundingClientRect();
-    setSplit(((e.clientX - r.left) / r.width) * 100);
-  };
-  cmp.onpointerup = () => { dragging = false; };
-  const cmpWrap = el("div");
-  cmpWrap.style.cssText = "flex:1;min-height:80px;display:flex;flex-direction:column;";
-  const dimSplit = el("div", "aio-dim-split");
-  const dimBef = el("div", null, "— × —");
-  const dimAft = el("div", null, "— × —");
-  dimSplit.append(dimBef, dimAft);
-  node._aioDimBef = dimBef;
-  node._aioDimAft = dimAft;
-  cmpWrap.append(cmp, dimSplit);
-  col.appendChild(cmpWrap);
-  return col;
+const old = saveBtn.textContent;
+saveBtn.style.background = "#3ec371";
+saveBtn.style.borderColor = "#3ec371";
+saveBtn.style.color = "#fff";
+saveBtn.textContent = "✓";
+setTimeout(() => {
+saveBtn.style.background = "";
+saveBtn.style.borderColor = "";
+saveBtn.style.color = "";
+saveBtn.textContent = old;
+}, 1200);
+} catch (err) {
+if (err?.name !== "AbortError") {
+const old = saveBtn.textContent;
+saveBtn.textContent = "!";
+setTimeout(() => { saveBtn.textContent = old; }, 1200);
 }
-
+}
+};
+btnRow.append(saveCfgWrap, upBtn, saveBtn);
+col.appendChild(btnRow);
+return col;
+}
 function buildCol6(node, st) {
   const col = el("div", "aio-col");
   col.style.cssText = "width:120px;flex:none;position:relative;padding:8px 6px;";
@@ -2277,8 +3090,8 @@ async function setupStudioNode(node) {
   injectCSS();
   node.flags = node.flags || {};
   node.flags.no_title = true;
-  node.size = new Array(1540, 380);
-  node.computeSize = () => new Array(1540, 380);
+  node.size = new Array(1180, 380);
+  node.computeSize = () => new Array(1180, 380);
 
   const outputPositions = [
     43,  // IMAGE
@@ -2338,11 +3151,40 @@ async function setupStudioNode(node) {
   root.appendChild(toastWrap);
   node._aioRootEl = root;
   applyNodeTheme(root, readState(node));
-  root.addEventListener("click", () => {
+  const closeAllNodePopups = (exceptEl = null) => {
+    root.querySelectorAll(".aio-acc-body.open").forEach((elOpen) => {
+      if (!exceptEl || (!elOpen.contains(exceptEl) && !elOpen.parentElement?.contains(exceptEl))) {
+        elOpen.classList.remove("open");
+      }
+    });
+    root.querySelectorAll(".aio-dsel.open").forEach((elOpen) => {
+      if (!exceptEl || !elOpen.contains(exceptEl)) {
+        elOpen.classList.remove("open");
+      }
+    });
+  };
+  root.addEventListener("click", (e) => {
     closeAllInfoPops();
-    root.querySelectorAll(".aio-acc-body.open").forEach((elOpen) => elOpen.classList.remove("open"));
-    root.querySelectorAll(".aio-dsel.open").forEach((elOpen) => elOpen.classList.remove("open"));
+    closeAllNodePopups(e.target);
+    if (!e.target?.closest?.(".aio-loras-wrap") && node._aioCloseLoras) node._aioCloseLoras();
+    if (!e.target?.closest?.(".aio-hist-wrap") && node._aioCloseHist) node._aioCloseHist();
   });
+  const onDocClickCloseLoras = (e) => {
+    const t = e.target;
+    if (!t?.closest?.(".aio-acc-wrap") && !t?.closest?.(".aio-acc-body") && !t?.closest?.(".aio-hist-btn")) {
+      root.querySelectorAll(".aio-acc-body.open").forEach((elOpen) => elOpen.classList.remove("open"));
+    }
+    if (!t?.closest?.(".aio-dsel")) {
+      root.querySelectorAll(".aio-dsel.open").forEach((elOpen) => elOpen.classList.remove("open"));
+    }
+    if (!t?.closest?.(".aio-loras-wrap") && !t?.closest?.(".aio-hist-btn")) {
+      if (node._aioCloseLoras) node._aioCloseLoras();
+    }
+    if (!t?.closest?.(".aio-hist-wrap") && !t?.closest?.(".aio-hist-more")) {
+      if (node._aioCloseHist) node._aioCloseHist();
+    }
+  };
+  document.addEventListener("pointerdown", onDocClickCloseLoras, true);
 
   const cleanupPanPassthrough = installPanPassthrough(root);
   const widget = node.addDOMWidget("aio_studio_ui", "aio_studio", root, {
@@ -2351,11 +3193,11 @@ async function setupStudioNode(node) {
     getMinHeight: () => 366,
     serialize: false,
   });
-  widget.computeSize = () => new Array(1520, 366);
-  widget.computeLayoutSize = () => ({ minHeight: 366, minWidth: 1520 });
+  widget.computeSize = () => new Array(1160, 366);
+  widget.computeLayoutSize = () => ({ minHeight: 366, minWidth: 1160 });
 
   node.onResize = (size) => {
-    if (size[0] < 1540) size[0] = 1540;
+    if (size[0] < 1180) size[0] = 1180;
     if (size[1] < 380) size[1] = 380;
 
     const nextH = Math.round(size[1]);
@@ -2375,7 +3217,7 @@ async function setupStudioNode(node) {
 
     positionAioOutputs();
   };
-  node.setSize(new Array(1540, 380));
+  node.setSize(new Array(1180, 380));
   curNodeH = 380;
   lastAppliedH = 366;
 
@@ -2386,6 +3228,7 @@ async function setupStudioNode(node) {
   const syncOrigWidget = () => {
     if (origW) origW.value = JSON.stringify(readState(node));
   };
+  node._aioSyncOrig = syncOrigWidget;
   syncOrigWidget();
   node.onConfigure = () => {
     curNodeH = 380;
@@ -2395,7 +3238,7 @@ async function setupStudioNode(node) {
       node._aioRootEl.style.height = "366px";
     }
 
-    node.setSize(new Array(1540, 380));
+    node.setSize(new Array(1180, 380));
     syncOrigWidget();
     positionAioOutputs();
     const cur = readState(node);
@@ -2440,13 +3283,13 @@ async function setupStudioNode(node) {
       refill(sels[1], cList, cur.clip || "None");
       refill(sels[2], vList, cur.vae || "None");
       refill(sels[3], lList, cur.turboLora || "None");
-      refill(sels[4], lList, cur.loras?.[0]?.name || "None");
-      refill(sels[5], lList, cur.loras?.[1]?.name || "None");
-      refill(sels[6], lList, cur.loras?.[2]?.name || "None");
-      refill(sels[8], fresh.samplers || ["euler"], cur.sampler || "euler");
-      refill(sels[9], fresh.schedulers || ["simple"], cur.scheduler || "simple");
-      refill(sels[10], ["Auto / None", ...(fresh.models || [])], cur.svrModel || "Auto / None");
-      refill(sels[11], ["Auto / None", ...(fresh.vaes || [])], cur.svrVae || "Auto / None");
+      if (node._aioRenderLoras) node._aioRenderLoras(fresh.loras || []);
+      const updSels = node._aioRootEl?.querySelectorAll("select.aio-sel") || [];
+      const offset = updSels.length - 12;
+      refill(updSels[8 + offset], fresh.samplers || ["euler"], cur.sampler || "euler");
+      refill(updSels[9 + offset], fresh.schedulers || ["simple"], cur.scheduler || "simple");
+      refill(updSels[10 + offset], ["Auto / None", ...(fresh.models || [])], cur.svrModel || "Auto / None");
+      refill(updSels[11 + offset], ["Auto / None", ...(fresh.vaes || [])], cur.svrVae || "Auto / None");
     } catch {}
   };
 
@@ -2522,7 +3365,7 @@ async function setupStudioNode(node) {
 
   const swatchBox = el("div", "aio-row");
   swatchBox.style.gap = "4px";
-  const presets = ["#f66744", "#FC7D14", "#BE2C55", "#FAAA48", "#50E8F4", "#F59E71"];
+  const presets = ["#4e5968", "#f66744", "#BE2C55", "#4E7A66", "#50E8F4", "#D49B4B"];
   const swatchEls = [];
 
   const updateActiveColor = (hexCol) => {
@@ -2586,10 +3429,11 @@ async function setupStudioNode(node) {
 
   headerRight.append(hdrThemeBtn, hdrThemeBody);
   header.append(logoSlot, headerRight);
+  applyNodeTheme(root, readState(node));
 
   const mainWrap = el("div", "aio-main");
   const top = el("div", "aio-top");
-  top.append(buildCol1(node, st, lists), buildCol2(node, st, lists), buildCol3(node, st, lists), buildCol4(node, st), buildCol5(node, st));
+  top.append(buildCol1(node, st, lists), buildCol2(node, st, lists), buildCol3(node, st, lists), buildCol4(node, st));
   mainWrap.append(header, top);
   root.append(mainWrap, buildCol6(node, st));
 
@@ -2620,7 +3464,7 @@ async function setupStudioNode(node) {
       if (cleanupPanPassthrough) {
         cleanupPanPassthrough();
       }
-
+      document.removeEventListener("pointerdown", onDocClickCloseLoras, true);
       api.removeEventListener("b_preview", onBPreview);
       api.removeEventListener("execution_error", onExecError);
 
