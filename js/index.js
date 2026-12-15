@@ -486,8 +486,9 @@ function aioNotify(node, rawMsg, level = "error") {
     msg = tr(st, "errOom") + "\n(" + msg.split("\n")[0] + ")";
   }
   else if (/positive_conditioning|seedvr2/i.test(msg) && msg !== tr(st, "errNotSeedvr2")) {
-    msg = tr(st, "errNotSeedvr2");
+    msg = tr(st, "errNotSeedvr2") + "\n(" + msg.split("\n")[0] + ")";
   }
+
   else if (/mat1 and mat2 shapes|size mismatch|shape .* is invalid|expected all tensors|unet.*clip|missing key|unexpected key|expects conditioning|features.*but got|cliploader|could not detect model type|state_dict|invalid shape|channels/i.test(msg)) {
     msg = tr(st, "errTensorShape") + "\n(" + msg.split("\n")[0] + ")";
   }
@@ -1393,9 +1394,9 @@ function buildCol2(node, st, lists) {
     ), "tip_grain"),
     makeAccordion(node, "seedvr2", st.seedvr2On, (v) => writeState(node, { seedvr2On: v }), new Array(
       bindText(node, el("div", "aio-lbl"), "svrModel"),
-      makeSelect(new Array("Auto / None", ...lists.models), st.svrModel || "Auto / None", (v) => writeState(node, { svrModel: v })),
+      (node._aioSvrModelSel = makeSelect(new Array("Auto / None", ...lists.models), st.svrModel || "Auto / None", (v) => writeState(node, { svrModel: v }))),
       bindText(node, el("div", "aio-lbl"), "svrVae"),
-      makeSelect(new Array("Auto / None", ...lists.vaes), st.svrVae || "Auto / None", (v) => writeState(node, { svrVae: v })),
+      (node._aioSvrVaeSel = makeSelect(new Array("Auto / None", ...lists.vaes), st.svrVae || "Auto / None", (v) => writeState(node, { svrVae: v }))),
       makeSliderRow(node, "scale", 1, 4, 0.25, st.svrScale ?? 2.0, (v) => writeState(node, { svrScale: v })),
       makeSliderRow(node, "tile", 256, 1024, 64, st.svrTile ?? 512, (v) => writeState(node, { svrTile: v })),
       bindText(node, el("div", "aio-lbl"), "colorFix"),
@@ -1964,8 +1965,7 @@ col.appendChild(gAcc);
   });
   const uploadRefFile = async (file) => {
     if (!file) return;
-    refPrev.innerHTML = "";
-    refPrev.textContent = "⏳ ...";
+    refPrev.innerHTML = "<span class='aio-spin'>⏳</span> ...";
     try {
       const fd = new FormData();
       fd.append("image", file);
@@ -2003,7 +2003,7 @@ col.appendChild(gAcc);
       writeState(node, { prompt: node._aioPromptEl.value });
     }
     const prevTxt = refDescBtn.textContent;
-    refDescBtn.innerHTML = "⏳";
+    refDescBtn.innerHTML = "<span class='aio-spin'>⏳</span>";
     refDescBtn.disabled = true;
     try {
       const r = await api.fetchApi("/aio_studio/api/llm_enhance", {
@@ -2447,6 +2447,13 @@ function buildCol3(node, st, lists) {
   const genBtn = bindText(node, el("button", "aio-btn primary"), "runGen");
   genBtn.style.width = "100%";
   genBtn.onclick = () => {
+    if (node._aioUpscaling) {
+      const lang = readState(node).lang;
+      const busyMsg = lang === "en" ? "Upscale is still running, please wait..." : (lang === "zh" ? "高清放大正在运行中，请稍候..." : "Апскейл ещё выполняется, дождитесь завершения...");
+      aioNotify(node, busyMsg, "warn");
+      return;
+    }
+
     const cur = readState(node);
     if (!cur.model || cur.model === "None") {
       aioNotify(node, tr(cur, "errNoModel"), "warn");
@@ -2467,9 +2474,12 @@ function buildCol3(node, st, lists) {
       aioNotify(node, tr(cur, "errMismatchGguf"), "error");
       return;
     }
+    if (node._aioSyncOrig) node._aioSyncOrig();
+    app.graph?.setDirtyCanvas?.(true, true);
     if (node._aioToastWrap) node._aioToastWrap.innerHTML = "";
     app.queuePrompt?.(0);
   };
+
   col.appendChild(genBtn);
 
   const negWrap = el("div", "aio-acc-wrap");
@@ -2917,11 +2927,17 @@ function buildCol4(node, st) {
   upBtn.style.padding = "5px 6px";
   upBtn.onclick = async () => {
     const info = node._aioBeforeImgInfo || node._aioLastImgInfo;
+    const liveSvrModel = node._aioSvrModelSel?.value || readState(node).svrModel || "";
+    const liveSvrVae = node._aioSvrVaeSel?.value || readState(node).svrVae || "";
+    if (liveSvrModel !== readState(node).svrModel || liveSvrVae !== readState(node).svrVae) {
+      writeState(node, { svrModel: liveSvrModel, svrVae: liveSvrVae });
+    }
     const curSvr = readState(node);
-    if (!curSvr.svrModel || curSvr.svrModel === "Auto / None") {
+    if (!curSvr.svrModel || curSvr.svrModel === "Auto / None" || curSvr.svrModel === "None") {
       aioNotify(node, tr(curSvr, "errNotSeedvr2"), "warn");
       return;
     }
+
     if (!info) {
       const old = upBtn.textContent;
       upBtn.textContent = tr(readState(node), "noPhoto");
@@ -2929,15 +2945,18 @@ function buildCol4(node, st) {
       return;
     }
     const prevTxt = upBtn.textContent;
-    upBtn.innerHTML = "⏳";
+    node._aioUpscaling = true;
+    upBtn.innerHTML = "<span class='aio-spin'>⏳</span>";
     upBtn.disabled = true;
     try {
       const r = await api.fetchApi("/aio_studio/api/upscale_seedvr2", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state: readState(node), image: info }),
+        body: JSON.stringify({ state: readState(node), image: info, fallback_image: node._aioLastImgInfo || null }),
       });
+
       const res = await r.json();
+      if (res.interrupted) return;
       if (!res.ok) throw new Error(res.error || "SeedVR2 error");
       const setDimFromUrl = (url, tagEl) => {
         if (!url || !tagEl) return;
@@ -2967,6 +2986,7 @@ function buildCol4(node, st) {
     } catch (e) {
       aioNotify(node, "SeedVR2: " + e.message, "error");
     } finally {
+      node._aioUpscaling = false;
       upBtn.textContent = prevTxt;
       upBtn.disabled = false;
     }
@@ -3284,12 +3304,8 @@ async function setupStudioNode(node) {
       refill(sels[2], vList, cur.vae || "None");
       refill(sels[3], lList, cur.turboLora || "None");
       if (node._aioRenderLoras) node._aioRenderLoras(fresh.loras || []);
-      const updSels = node._aioRootEl?.querySelectorAll("select.aio-sel") || [];
-      const offset = updSels.length - 12;
-      refill(updSels[8 + offset], fresh.samplers || ["euler"], cur.sampler || "euler");
-      refill(updSels[9 + offset], fresh.schedulers || ["simple"], cur.scheduler || "simple");
-      refill(updSels[10 + offset], ["Auto / None", ...(fresh.models || [])], cur.svrModel || "Auto / None");
-      refill(updSels[11 + offset], ["Auto / None", ...(fresh.vaes || [])], cur.svrVae || "Auto / None");
+      if (node._aioSvrModelSel) refill(node._aioSvrModelSel, ["Auto / None", ...(fresh.models || [])], cur.svrModel || "Auto / None");
+      if (node._aioSvrVaeSel) refill(node._aioSvrVaeSel, ["Auto / None", ...(fresh.vaes || [])], cur.svrVae || "Auto / None");
     } catch {}
   };
 
@@ -3450,8 +3466,28 @@ async function setupStudioNode(node) {
     const errText = det.exception_message || det.message || "Execution error";
     aioNotify(node, errText, "error");
   };
+  const handleNodeOutput = (out) => {
+    if (!out) return;
+    const fin = Array.isArray(out.images) ? out.images.at(0) : null;
+    const bef = Array.isArray(out.aio_before) ? out.aio_before.at(0) : null;
+    const aft = Array.isArray(out.aio_after) ? out.aio_after.at(0) : null;
+    const usedSeed = Array.isArray(out.aio_seed) ? out.aio_seed.at(0) : null;
+    writeState(node, {
+      lastFinImg: fin || null,
+      lastBefImg: bef || null,
+      lastAftImg: aft || null,
+    });
+    applyPreviewImages(fin, bef, aft, true);
+    if (usedSeed != null && node._aioPushSeed) node._aioPushSeed(usedSeed);
+  };
+  const onApiExecuted = (e) => {
+    const det = e?.detail || {};
+    if (det.node != null && String(det.node) !== String(node.id)) return;
+    if (det.output) handleNodeOutput(det.output);
+  };
   api.addEventListener("b_preview", onBPreview);
   api.addEventListener("execution_error", onExecError);
+  api.addEventListener("executed", onApiExecuted);
 
   const prevOnRemoved = node.onRemoved;
 
@@ -3467,6 +3503,7 @@ async function setupStudioNode(node) {
       document.removeEventListener("pointerdown", onDocClickCloseLoras, true);
       api.removeEventListener("b_preview", onBPreview);
       api.removeEventListener("execution_error", onExecError);
+      api.removeEventListener("executed", onApiExecuted);
 
       if (node._aioExecStartFn) {
         api.removeEventListener("execution_start", node._aioExecStartFn);
@@ -3539,18 +3576,7 @@ async function setupStudioNode(node) {
   applyPreviewImages(curImgs.fin, curImgs.bef, curImgs.aft, false);
 
   node.onExecuted = (out) => {
-    if (!out) return;
-    const fin = Array.isArray(out.images) ? out.images.at(0) : null;
-    const bef = Array.isArray(out.aio_before) ? out.aio_before.at(0) : null;
-    const aft = Array.isArray(out.aio_after) ? out.aio_after.at(0) : null;
-    const usedSeed = Array.isArray(out.aio_seed) ? out.aio_seed.at(0) : null;
-    writeState(node, {
-      lastFinImg: fin || null,
-      lastBefImg: bef || null,
-      lastAftImg: aft || null,
-    });
-    applyPreviewImages(fin, bef, aft, true);
-    if (usedSeed != null && node._aioPushSeed) node._aioPushSeed(usedSeed);
+    handleNodeOutput(out);
   };
 }
 

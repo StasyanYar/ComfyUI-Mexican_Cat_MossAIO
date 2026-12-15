@@ -185,7 +185,7 @@ def _safe_list(folder_names):
     return sorted(out)
 
 
-def _cleanup_memory(clear_vram=False, clear_ram=False):
+def _cleanup_memory(clear_vram=False, clear_ram=False, hard_os_trim=False):
     if clear_vram or clear_ram:
         mm.unload_all_models()
         mm.soft_empty_cache()
@@ -196,22 +196,16 @@ def _cleanup_memory(clear_vram=False, clear_ram=False):
             except Exception:
                 pass
     if clear_ram:
-        try:
-            if hasattr(PromptServer.instance, "prompt_queue"):
-                PromptServer.instance.prompt_queue.set_flag("free_memory", True)
-        except Exception:
-            pass
         for _ in range(3):
             gc.collect()
         mm.soft_empty_cache()
-        if os.name == "nt":
+        if hard_os_trim and os.name == "nt":
             try:
                 handle = ctypes.windll.kernel32.GetCurrentProcess()
                 ctypes.windll.psapi.EmptyWorkingSet(handle)
                 ctypes.windll.kernel32.SetProcessWorkingSetSize(handle, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
             except Exception:
                 pass
-
 
 def _apply_film_grain(image: torch.Tensor, intensity: float, scale: float, temperature: float, vignette: float) -> torch.Tensor:
     batch_size, height, width, _ = image.shape
@@ -555,54 +549,71 @@ async def api_aio_upscale_seedvr2(request):
         data = await request.json()
         st = data.get("state") or {}
         img_info = data.get("image") or {}
-        if not img_info.get("filename"):
+        fb_info = data.get("fallback_image") or {}
+        if not img_info.get("filename") and not fb_info.get("filename"):
           return web.json_response({"ok": False, "error": "Нет изображения в окне SAVE IMAGE!"}, status=400)
-        try:
-          img_path = _resolve_image_path(img_info, default_type="output")
-        except PermissionError as pe:
-          return web.json_response({"ok": False, "error": str(pe)}, status=403)
-        if not os.path.exists(img_path):
-          return web.json_response({"ok": False, "error": f"Файл не найден: {img_path}"}, status=404)
+        img_path = None
+        for cand in (img_info, fb_info):
+          if isinstance(cand, dict) and cand.get("filename"):
+            try:
+              cand_path = _resolve_image_path(cand, default_type="output")
+              if os.path.exists(cand_path):
+                img_path = cand_path
+                break
+            except PermissionError as pe:
+              return web.json_response({"ok": False, "error": str(pe)}, status=403)
+        if not img_path:
+          return web.json_response({"ok": False, "error": "Файл исходного изображения не найден на диске. Сгенерируйте кадр заново."}, status=404)
         if _is_comfy_busy():
           return web.json_response({"ok": False, "error": "Дождитесь завершения текущей генерации ComfyUI перед запуском SeedVR2."}, status=409)
-
         def _worker():
             with _STUDIO_GPU_LOCK:
-                pil_in = Image.open(img_path).convert("RGB")
-                arr_in = np.array(pil_in).astype(np.float32) / 255.0
-                raw_img = torch.from_numpy(arr_in)[None, ...]
+                try:
+                    mm.interrupt_current_processing(False)
+                except Exception:
+                    pass
+                try:
+                    pil_in = Image.open(img_path).convert("RGB")
+                    arr_in = np.array(pil_in).astype(np.float32) / 255.0
+                    raw_img = torch.from_numpy(arr_in)[None, ...]
 
-                seed = int(st.get("seed") or random.randint(1, 2**53 - 1))
-                with torch.inference_mode():
-                    up_img = _run_seedvr2_pipeline(raw_img, st, seed=seed).detach()
+                    seed = int(st.get("seed") or random.randint(1, 2**53 - 1))
+                    with torch.inference_mode():
+                        up_img = _run_seedvr2_pipeline(raw_img, st, seed=seed).detach()
 
-                if st.get("grainOn"):
-                    up_img = _apply_film_grain(
-                        up_img,
-                        float(st.get("grainIntensity") or 0.05),
-                        float(st.get("grainScale") or 3.0),
-                        float(st.get("grainTemp") or 0.0),
-                        float(st.get("grainVignette") or 0.15),
+                    if st.get("grainOn"):
+                        up_img = _apply_film_grain(
+                            up_img,
+                            float(st.get("grainIntensity") or 0.05),
+                            float(st.get("grainScale") or 3.0),
+                            float(st.get("grainTemp") or 0.0),
+                            float(st.get("grainVignette") or 0.15),
+                        )
+
+                    after_files = _save_image_tensor(up_img, "aio_after", "PNG", mode="Preview")
+                    if st.get("saveMeta", True):
+                        up_pnginfo, up_exif = _build_image_metadata(st, seed, up_img.shape[2], up_img.shape[1], (st.get("prompt") or "").strip())
+                    else:
+                        up_pnginfo, up_exif = None, None
+                    final_files = _save_image_tensor(
+                        up_img, _build_save_prefix(st, seed), st.get("saveFormat") or "PNG", mode=st.get("saveMode") or "Save",
+                        pnginfo=up_pnginfo, exif_bytes=up_exif
                     )
 
-                after_files = _save_image_tensor(up_img, "aio_after", "PNG", mode="Preview")
-                if st.get("saveMeta", True):
-                    up_pnginfo, up_exif = _build_image_metadata(st, seed, up_img.shape[2], up_img.shape[1], (st.get("prompt") or "").strip())
-                else:
-                    up_pnginfo, up_exif = None, None
-                final_files = _save_image_tensor(
-                    up_img, _build_save_prefix(st, seed), st.get("saveFormat") or "PNG", mode=st.get("saveMode") or "Save",
-                    pnginfo=up_pnginfo, exif_bytes=up_exif
-                )
-
-                del up_img, raw_img
-                _cleanup_memory(bool(st.get("clearVram")), bool(st.get("clearRam")))
-                return final_files, after_files
+                    del up_img, raw_img
+                    return final_files, after_files
+                finally:
+                    try:
+                        mm.interrupt_current_processing(False)
+                        _cleanup_memory(bool(st.get("clearVram")), bool(st.get("clearRam")))
+                    except Exception:
+                        pass
         final_files, after_files = await asyncio.to_thread(_worker)
         return web.json_response({"ok": True, "images": final_files, "aio_after": after_files})
+    except mm.InterruptProcessingException:
+        return web.json_response({"ok": False, "interrupted": True})
     except Exception as e:
         return web.json_response({"ok": False, "error": str(e)}, status=500)
-
 
 DEFAULT_IMAGE_LLM_SYSTEM_PROMPT = (
     "You are an expert prompt engineer for AI image generation (Flux, Qwen-Image, SDXL). "
@@ -614,7 +625,6 @@ DEFAULT_IMAGE_LLM_SYSTEM_PROMPT = (
     "Output ONLY the final prompt as one continuous paragraph in English. "
     "No titles, no quotes, no markdown, no explanations."
 )
-
 
 @PromptServer.instance.routes.post("/aio_studio/api/llm_enhance")
 async def api_aio_llm_enhance(request):
@@ -728,7 +738,7 @@ async def api_aio_free_ram(request):
             return web.json_response({"ok": False, "error": "Очистка памяти недоступна во время активной генерации."}, status=409)
         def _free_worker():
             with _STUDIO_GPU_LOCK:
-                _cleanup_memory(True, True)
+                _cleanup_memory(True, True, hard_os_trim=True)
         await asyncio.to_thread(_free_worker)
         return web.json_response({"ok": True})
     except Exception as e:
