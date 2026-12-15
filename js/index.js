@@ -29,7 +29,7 @@ const DEFAULT_STATE = {
   comparePos: 50,
   themeStyle: "obsidian", accentColor: "#f66744", lang: "ru",
   lastFinImg: null, lastBefImg: null, lastAftImg: null,
-  layoutOn: true, layoutDraft: null, viewTab: "save",
+  layoutOn: true, layoutBg: true, layoutDraft: null, viewTab: "save",
   cam3dOn: false, cam3dYaw: 25, cam3dPitch: 15, cam3dDist: 1.0, cam3dRoll: 0,
 };
 const AIO_I18N = {
@@ -1429,9 +1429,12 @@ function buildCol2(node, st, lists) {
       const clrLayBtn = el("button", "aio-btn", "🗑");
       clrLayBtn.title = "Очистить канвас";
       clrLayBtn.style.cssText = "padding:5px 9px;flex:none;background:#3a1818;border-color:#7f1d1d;color:#fca5a5;";
+      const bgLayBtn = el("button", "aio-btn", "🖼");
+      bgLayBtn.title = "Показать / скрыть фон референса";
+      bgLayBtn.style.cssText = "padding:5px 8px;flex:none;";
       const openLayBtn = el("button", "aio-btn primary", "⛶ Развернуть");
       openLayBtn.style.cssText = "flex:1;padding:5px 8px;";
-      btnRow.append(clrLayBtn, openLayBtn);
+      btnRow.append(clrLayBtn, bgLayBtn, openLayBtn);
 
       const wrap = makeAccordion(node, "layout", st.layoutOn !== false, (v) => writeState(node, { layoutOn: v }), [layInfo, miniBox, btnRow], "tip_layout");
       const headEl = wrap.querySelector(".aio-acc-head");
@@ -1481,7 +1484,7 @@ function buildCol2(node, st, lists) {
         ctx.fillStyle = "#161922";
         ctx.fillRect(ox, oy, rw, rh);
         const bgImg = node._aioRefPrev?.querySelector("img");
-        if (bgImg && bgImg.complete) ctx.drawImage(bgImg, ox, oy, rw, rh);
+        if (readState(node).layoutBg !== false && bgImg && bgImg.complete) ctx.drawImage(bgImg, ox, oy, rw, rh);
         ctx.strokeStyle = "rgba(255,255,255,0.28)";
         ctx.strokeRect(ox, oy, rw, rh);
         d.items.forEach((it, idx) => {
@@ -1509,9 +1512,20 @@ function buildCol2(node, st, lists) {
         if (headSpan) headSpan.textContent = (cnt > 0 ? `${baseTitle} (${cnt})` : baseTitle) + " ▾";
         const boxWord = cur.lang === "en" ? "Boxes" : (cur.lang === "zh" ? "框数" : "Рамок");
         layInfo.textContent = `${cur.width || 1024}×${cur.height || 1024} • ${boxWord}: ${cnt}`;
+        const bgOn = cur.layoutBg !== false;
+        bgLayBtn.style.borderColor = bgOn ? "var(--aio-acc)" : "";
+        bgLayBtn.style.background = bgOn ? "rgba(var(--aio-acc-rgb),.22)" : "";
+        bgLayBtn.style.color = bgOn ? "#fff" : "";
+        bgLayBtn.style.opacity = bgOn ? "1" : "0.6";
+        bgLayBtn.title = cur.lang === "en" ? "Toggle reference background" : (cur.lang === "zh" ? "显示/隐藏参考图背景" : "Показать / скрыть фон референса");
         clrLayBtn.title = cur.lang === "en" ? "Clear canvas" : (cur.lang === "zh" ? "清空画布" : "Очистить канвас");
         openLayBtn.textContent = cur.lang === "en" ? "⛶ Expand" : (cur.lang === "zh" ? "⛶ 展开" : "⛶ Развернуть");
         requestAnimationFrame(drawMini);
+      };
+      bgLayBtn.onclick = (e) => {
+        e.stopPropagation();
+        writeState(node, { layoutBg: readState(node).layoutBg === false });
+        syncLayUI();
       };
       syncLayUI();
       if (!node._aioI18nNodes) node._aioI18nNodes = [];
@@ -1618,7 +1632,7 @@ prompt: resDraft.summary_caption,
 });
 if (node._aioPromptEl) node._aioPromptEl.value = resDraft.summary_caption;
 syncLayUI();
-}, readState(node).lang);
+}, readState(node).lang, readState(node).layoutBg !== false);
 };
 return wrap;
 })(),
@@ -2044,7 +2058,7 @@ col.appendChild(gAcc);
   col.appendChild(gMonRef);
   return col;
 }
-function openAioLayoutModal(draft, bgImg, onSave, lang) {
+function openAioLayoutModal(draft, bgImg, onSave, lang, initBg = true) {
   const L = ({
     en: { imp: "📥 Import", exp: "📤 Export", clr: "🗑 Clear", ok: "✓ Apply", scene: "Scene", sPh: "Overall scene description...", bg: "BG", clamp: "Clamp", num: "#", fill: "Fill", capPh: "Object description...", txtPh: "Text content...", paste: "Paste layout JSON:", copied: "JSON copied.", err: "Error: " },
     zh: { imp: "📥 导入", exp: "📤 导出", clr: "🗑 清空", ok: "✓ 应用", scene: "场景", sPh: "整体场景描述...", bg: "背景", clamp: "边界", num: "编号", fill: "填充", capPh: "物体描述...", txtPh: "文字内容...", paste: "粘贴布局 JSON:", copied: "JSON 已复制。", err: "错误: " },
@@ -2052,7 +2066,7 @@ function openAioLayoutModal(draft, bgImg, onSave, lang) {
   const COLS = { object: { s: "#38bdf8", f: "rgba(56,189,248,0.18)" }, character: { s: "#f66744", f: "rgba(246,103,68,0.18)" }, text: { s: "#4ade80", f: "rgba(74,222,128,0.18)" } };
   const uid = () => "box_" + Math.random().toString(36).slice(2, 10);
   let selId = draft.items[0]?.id || null, undo = [], redo = [], geom = { ox: 0, oy: 0, sc: 1 }, drag = null, warn = "";
-  const opts = { bg: true, clamp: true, num: true, fill: true };
+  const opts = { bg: !!initBg, clamp: true, num: true, fill: true };
   const pushH = () => { undo.push(JSON.stringify(draft)); if (undo.length > 40) undo.shift(); redo = []; };
 
   const bg = el("div", "aio-le-bg"), modal = el("div", "aio-le-modal"), hdr = el("div", "aio-le-hdr");
