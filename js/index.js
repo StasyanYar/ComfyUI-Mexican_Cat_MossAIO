@@ -29,6 +29,8 @@ const DEFAULT_STATE = {
   comparePos: 50,
   themeStyle: "obsidian", accentColor: "#f66744", lang: "ru",
   lastFinImg: null, lastBefImg: null, lastAftImg: null,
+  batchFinImgs: [], batchBefImgs: [], batchAftImgs: [], batchIdx: 0,
+  genHistory: [],
   layoutOn: true, layoutBg: true, layoutDraft: null, viewTab: "save",
   cam3dOn: false, cam3dYaw: 25, cam3dPitch: 15, cam3dDist: 1.0, cam3dRoll: 0,
 };
@@ -65,6 +67,7 @@ const AIO_I18N = {
     totTime: "Общее время", genTime: "Генерация кадра", livePrev: "Окно предпросмотра",
     saveImg: "Save Image", savePrev: "Готовое изображение (Save Image)",
     fmt: "Формат", mode: "Режим", prefix: "Префикс", upscale: "⚡ Апскейл", noPhoto: "Нет фото",
+    genHist: "🕒 История генераций",
     cmpTitle: "Сравнение: До / После", cmpBefore: "ДО (Raw)", cmpAfter: "ПОСЛЕ (Grain / SeedVR2)",
     palette: "Цветовая палитра", language: "Язык интерфейса",
     errTitle: "Ошибка студии", warnTitle: "Внимание", okTitle: "Готово",
@@ -125,6 +128,7 @@ const AIO_I18N = {
     totTime: "Total Time", genTime: "Frame Generation", livePrev: "Live Preview",
     saveImg: "Save Image", savePrev: "Output Image (Save Image)",
     fmt: "Format", mode: "Mode", prefix: "Prefix", upscale: "⚡ Upscale", noPhoto: "No image",
+    genHist: "🕒 Generation History",
     cmpTitle: "Compare: Before / After", cmpBefore: "BEFORE (Raw)", cmpAfter: "AFTER (Grain / SeedVR2)",
     palette: "Color Palette", language: "Interface Language",
     errTitle: "Studio Error", warnTitle: "Warning", okTitle: "Success",
@@ -186,6 +190,7 @@ const AIO_I18N = {
     totTime: "总耗时", genTime: "单帧生成耗时", livePrev: "实时预览窗口",
     saveImg: "保存图像", savePrev: "生成结果 (Save Image)",
     fmt: "格式", mode: "模式", prefix: "文件前缀", upscale: "⚡ 高清放大", noPhoto: "无图像",
+    genHist: "🕒 生成历史",
     cmpTitle: "对比：原图 / 处理后", cmpBefore: "原图 (Raw)", cmpAfter: "处理后 (Grain / SeedVR2)",
     palette: "界面配色方案", language: "界面语言",
     errTitle: "工作室错误", warnTitle: "提示", okTitle: "完成",
@@ -447,6 +452,7 @@ function readState(node) {
   const st = { ...DEFAULT_STATE, ...savedTheme, ...(raw && typeof raw === "object" ? raw : {}) };
   if (!Array.isArray(st.loras) || st.loras.length < 3) st.loras = DEFAULT_STATE.loras.map((x) => ({ ...x }));
   if (!Array.isArray(st.seedHistory)) st.seedHistory = [];
+  if (!Array.isArray(st.genHistory)) st.genHistory = [];
   return st;
 }
 
@@ -665,8 +671,8 @@ function installPanPassthrough(root) {
       return;
     }
 
-    // Если открыта история seed или раскрытый список LoRAs и у них есть скролл — скроллим их
-    const hist = target?.closest?.(".aio-hist, .aio-loras-box");
+    // Если открыта история seed, история генераций или раскрытый список LoRAs и у них есть скролл — скроллим их
+    const hist = target?.closest?.(".aio-hist, .aio-loras-box, .aio-gen-hist-body");
     if (hist && hist.scrollHeight > hist.clientHeight) {
       return;
     }
@@ -2804,10 +2810,33 @@ function buildCol4(node, st) {
   node._aioI18nNodes.push(() => {
     if (!savePrev.querySelector("img")) savePrev.textContent = tr(readState(node), "savePrev");
   });
+  const saveMetaBar = el("div", "aio-row");
+  saveMetaBar.style.cssText = "justify-content:center;align-items:center;gap:8px;padding:3px 4px 0;flex:none;";
   const saveDim = el("div", "aio-dim-bar", "— × —");
+  saveDim.style.padding = "0";
+  const batchNav = el("div", "aio-row");
+  batchNav.style.cssText = "display:none;align-items:center;gap:4px;background:var(--aio-inp);border:1px solid var(--aio-brd);border-radius:6px;padding:1px 5px;";
+  const bPrevBtn = el("button", "aio-hist-btn", "◀");
+  bPrevBtn.style.cssText = "padding:1px 6px;font-size:10px;line-height:1.2;";
+  const bIdxLbl = el("span", null, "1 / 1");
+  bIdxLbl.style.cssText = "font-family:ui-monospace,Consolas,monospace;font-size:10.5px;font-weight:700;min-width:34px;text-align:center;color:var(--aio-txt);";
+  const bNextBtn = el("button", "aio-hist-btn", "▶");
+  bNextBtn.style.cssText = "padding:1px 6px;font-size:10px;line-height:1.2;";
+  batchNav.append(bPrevBtn, bIdxLbl, bNextBtn);
+  saveMetaBar.append(saveDim, batchNav);
   node._aioSavePrev = savePrev;
   node._aioSaveDim = saveDim;
-  saveWrap.append(savePrev, saveDim);
+  node._aioBatchNav = batchNav;
+  node._aioBatchIdxLbl = bIdxLbl;
+  bPrevBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (node._aioSelectBatchIdx) node._aioSelectBatchIdx(-1, true);
+  };
+  bNextBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (node._aioSelectBatchIdx) node._aioSelectBatchIdx(1, true);
+  };
+  saveWrap.append(savePrev, saveMetaBar);
 
   const cmpWrap = el("div");
   cmpWrap.style.cssText = "flex:1;min-height:80px;display:none;flex-direction:column;";
@@ -2933,10 +2962,111 @@ function buildCol4(node, st) {
   saveCfgBody.onclick = (e) => e.stopPropagation();
   saveCfgWrap.append(saveCfgHead, saveCfgBody);
 
+  const genHistWrap = el("div", "aio-acc-wrap");
+  genHistWrap.style.position = "static";
+  const genHistBtn = bindText(node, el("button", "aio-btn"), "genHist");
+  genHistBtn.style.cssText = "padding:5px 8px;white-space:nowrap;flex:none;";
+  const genHistBody = el("div", "aio-acc-body aio-gen-hist-body");
+  genHistBody.style.cssText = "top:auto;bottom:calc(100% + 4px);left:0;right:0;max-height:310px;overflow-y:auto;z-index:165;";
+
+  const renderGenHist = () => {
+    genHistBody.innerHTML = "";
+    const cur = readState(node);
+    const list = Array.isArray(cur.genHistory) ? cur.genHistory : [];
+    const topBar = el("div", "aio-row");
+    topBar.style.justifyContent = "space-between";
+    const titleEl = el("span", "aio-lbl", `${tr(cur, "genHist")} (${list.length}/10)`);
+    const clrBtn = el("button", "aio-hist-btn", "✕");
+    clrBtn.title = cur.lang === "en" ? "Clear history" : (cur.lang === "zh" ? "清空历史" : "Очистить историю");
+    clrBtn.onclick = (e) => {
+      e.stopPropagation();
+      writeState(node, { genHistory: [] });
+      renderGenHist();
+    };
+    topBar.append(titleEl, clrBtn);
+    genHistBody.appendChild(topBar);
+
+    if (!list.length) {
+      const emptyEl = el("div", null, tr(cur, "noPhoto"));
+      emptyEl.style.cssText = "text-align:center;padding:18px 8px;color:var(--aio-sub);font-size:11px;font-style:italic;";
+      genHistBody.appendChild(emptyEl);
+      return;
+    }
+
+    const grid = el("div");
+    grid.style.cssText = "display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;";
+    list.forEach((item, idx) => {
+      const card = el("div");
+      card.style.cssText = "background:var(--aio-card);border:1px solid var(--aio-brd);border-radius:6px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;transition:border-color .15s,transform .12s;";
+      card.onmouseenter = () => { card.style.borderColor = "var(--aio-acc)"; };
+      card.onmouseleave = () => { card.style.borderColor = "var(--aio-brd)"; };
+
+      const thumbBox = el("div");
+      thumbBox.style.cssText = "width:100%;aspect-ratio:1/1;background:#0a0b0f;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;";
+      const firstFin = item.finList?.[0] || item.fin;
+      if (firstFin && firstFin.filename) {
+        const im = document.createElement("img");
+        im.src = imgUrl(firstFin);
+        im.style.cssText = "width:100%;height:100%;object-fit:cover;display:block;";
+        thumbBox.appendChild(im);
+      }
+      const bCount = Array.isArray(item.finList) ? item.finList.length : 0;
+      if (bCount > 1) {
+        const bBadge = el("span", null, `×${bCount}`);
+        bBadge.style.cssText = "position:absolute;top:3px;right:3px;background:rgba(0,0,0,.78);color:#fff;font-size:9px;font-weight:700;padding:1px 4px;border-radius:4px;border:1px solid rgba(255,255,255,.2);";
+        thumbBox.appendChild(bBadge);
+      }
+
+      const meta = el("div");
+      meta.style.cssText = "padding:3px 4px;font-family:ui-monospace,Consolas,monospace;font-size:9px;color:var(--aio-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;";
+      meta.textContent = item.seed != null ? `#${idx + 1} • ${item.seed}` : `#${idx + 1}`;
+
+      card.append(thumbBox, meta);
+      card.onclick = (e) => {
+        e.stopPropagation();
+        const fList = Array.isArray(item.finList) && item.finList.length ? item.finList : (item.fin ? [item.fin] : []);
+        const bList = Array.isArray(item.befList) && item.befList.length ? item.befList : (item.bef ? [item.bef] : []);
+        const aList = Array.isArray(item.aftList) && item.aftList.length ? item.aftList : (item.aft ? [item.aft] : []);
+        writeState(node, {
+          lastFinImg: fList[0] || null,
+          lastBefImg: bList[0] || null,
+          lastAftImg: aList[0] || null,
+          batchFinImgs: fList,
+          batchBefImgs: bList,
+          batchAftImgs: aList,
+          batchIdx: 0,
+        });
+        if (node._aioApplyBatchView) node._aioApplyBatchView(fList, bList, aList, 0, true);
+        if (item.seed != null && node._aioSeedInp) {
+          node._aioSeedInp.value = item.seed;
+        }
+        genHistBody.classList.remove("open");
+      };
+      grid.appendChild(card);
+    });
+    genHistBody.appendChild(grid);
+  };
+  node._aioRenderGenHist = renderGenHist;
+  if (!node._aioI18nNodes) node._aioI18nNodes = [];
+  node._aioI18nNodes.push(renderGenHist);
+
+  genHistBtn.onclick = (e) => {
+    e.stopPropagation();
+    const wasOpen = genHistBody.classList.contains("open");
+    document.querySelectorAll(".aio-acc-body.open").forEach((elOpen) => elOpen.classList.remove("open"));
+    if (!wasOpen) {
+      renderGenHist();
+      genHistBody.classList.add("open");
+    }
+  };
+  genHistBody.onclick = (e) => e.stopPropagation();
+  genHistWrap.append(genHistBtn, genHistBody);
+
   const btnRow = el("div", "aio-row");
   btnRow.style.position = "relative";
   btnRow.style.gap = "4px";
   const upBtn = bindText(node, el("button", "aio-btn"), "upscale");
+
   upBtn.style.flex = "1";
   upBtn.style.padding = "5px 6px";
   upBtn.onclick = async () => {
@@ -2978,18 +3108,24 @@ function buildCol4(node, st) {
         probe.onload = () => { tagEl.textContent = probe.naturalWidth + " × " + probe.naturalHeight; };
         probe.src = url;
       };
+      const curB = readState(node);
+      const bIdx = Math.max(0, Number(curB.batchIdx) || 0);
       if (res.images?.[0]) {
         node._aioLastImgInfo = res.images[0];
-        SESSION_IMGS.set(node.id, { ...(SESSION_IMGS.get(node.id) || {}), fin: res.images[0] });
-        writeState(node, { lastFinImg: res.images[0] });
+        const nextFinList = Array.isArray(curB.batchFinImgs) && curB.batchFinImgs.length ? [...curB.batchFinImgs] : [res.images[0]];
+        nextFinList[bIdx] = res.images[0];
+        SESSION_IMGS.set(node.id, { ...(SESSION_IMGS.get(node.id) || {}), fin: res.images[0], finList: nextFinList, idx: bIdx });
+        writeState(node, { lastFinImg: res.images[0], batchFinImgs: nextFinList });
         const u = imgUrl(res.images[0]);
         showImgIn(node._aioSavePrev, u);
         showImgIn(node._aioLivePrev, u);
         setDimFromUrl(u, node._aioSaveDim);
       }
       if (res.aio_after?.[0] && node._aioAfterEl) {
-        SESSION_IMGS.set(node.id, { ...(SESSION_IMGS.get(node.id) || {}), aft: res.aio_after[0] });
-        writeState(node, { lastAftImg: res.aio_after[0] });
+        const nextAftList = Array.isArray(curB.batchAftImgs) && curB.batchAftImgs.length ? [...curB.batchAftImgs] : [res.aio_after[0]];
+        nextAftList[bIdx] = res.aio_after[0];
+        SESSION_IMGS.set(node.id, { ...(SESSION_IMGS.get(node.id) || {}), aft: res.aio_after[0], aftList: nextAftList, idx: bIdx });
+        writeState(node, { lastAftImg: res.aio_after[0], batchAftImgs: nextAftList });
         const au = imgUrl(res.aio_after[0]);
         node._aioAfterEl.style.backgroundImage = "url('" + au + "')";
         node._aioAfterEl.style.backgroundSize = "contain";
@@ -3071,7 +3207,7 @@ setTimeout(() => { saveBtn.textContent = old; }, 1200);
 }
 }
 };
-btnRow.append(saveCfgWrap, upBtn, saveBtn);
+btnRow.append(saveCfgWrap, genHistWrap, upBtn, saveBtn);
 col.appendChild(btnRow);
 return col;
 }
@@ -3482,16 +3618,33 @@ async function setupStudioNode(node) {
   };
   const handleNodeOutput = (out) => {
     if (!out) return;
-    const fin = Array.isArray(out.images) ? out.images.at(0) : null;
-    const bef = Array.isArray(out.aio_before) ? out.aio_before.at(0) : null;
-    const aft = Array.isArray(out.aio_after) ? out.aio_after.at(0) : null;
+    const finList = Array.isArray(out.images) ? out.images.filter((x) => x && x.filename) : [];
+    const befList = Array.isArray(out.aio_before) ? out.aio_before.filter((x) => x && x.filename) : [];
+    const aftList = Array.isArray(out.aio_after) ? out.aio_after.filter((x) => x && x.filename) : [];
+    const fin = finList[0] || null;
+    const bef = befList[0] || null;
+    const aft = aftList[0] || null;
     const usedSeed = Array.isArray(out.aio_seed) ? out.aio_seed.at(0) : null;
+
+    const cur = readState(node);
+    const prevHist = Array.isArray(cur.genHistory) ? cur.genHistory : [];
+    const isDup = fin && prevHist.length > 0 && (prevHist[0].fin?.filename === fin.filename);
+    const nextGenHist = (fin && !isDup)
+      ? [{ fin, bef, aft, finList, befList, aftList, seed: usedSeed ?? cur.seed, ts: Date.now() }, ...prevHist].slice(0, 10)
+      : prevHist;
+
     writeState(node, {
-      lastFinImg: fin || null,
-      lastBefImg: bef || null,
-      lastAftImg: aft || null,
+      lastFinImg: fin,
+      lastBefImg: bef,
+      lastAftImg: aft,
+      batchFinImgs: finList,
+      batchBefImgs: befList,
+      batchAftImgs: aftList,
+      batchIdx: 0,
+      genHistory: nextGenHist,
     });
-    applyPreviewImages(fin, bef, aft, true);
+    applyBatchView(finList, befList, aftList, 0, true);
+    if (node._aioRenderGenHist) node._aioRenderGenHist();
     if (usedSeed != null && node._aioPushSeed) node._aioPushSeed(usedSeed);
   };
   const onApiExecuted = (e) => {
@@ -3538,7 +3691,6 @@ async function setupStudioNode(node) {
       SMP.removeNode(node);
     }
   };
-
   const applyPreviewImages = (fin, bef, aft, saveToState = false) => {
     const setDimFromUrl = (url, tagEl) => {
       if (!url || !tagEl) return;
@@ -3572,23 +3724,71 @@ async function setupStudioNode(node) {
       setDimFromUrl(au, node._aioDimAft);
     }
     if (saveToState) {
+      const cur = readState(node);
       SESSION_IMGS.set(node.id, {
         fin: fin || null,
         bef: bef || null,
         aft: aft || null,
+        finList: cur.batchFinImgs || [],
+        befList: cur.batchBefImgs || [],
+        aftList: cur.batchAftImgs || [],
+        idx: cur.batchIdx || 0,
       });
     }
   };
 
-  node._aioApplyPreviewImages = applyPreviewImages;
-  const savedSt = readState(node);
-  const curImgs = SESSION_IMGS.get(node.id) || {
-    fin: savedSt.lastFinImg || null,
-    bef: savedSt.lastBefImg || null,
-    aft: savedSt.lastAftImg || null,
-  };
-  applyPreviewImages(curImgs.fin, curImgs.bef, curImgs.aft, false);
+  const applyBatchView = (finList, befList, aftList, idx = 0, saveToState = false) => {
+    const fArr = Array.isArray(finList) ? finList.filter((x) => x && x.filename) : [];
+    const bArr = Array.isArray(befList) ? befList.filter((x) => x && x.filename) : [];
+    const aArr = Array.isArray(aftList) ? aftList.filter((x) => x && x.filename) : [];
+    const total = fArr.length;
+    const safeIdx = total > 0 ? ((idx % total) + total) % total : 0;
 
+    if (node._aioBatchNav && node._aioBatchIdxLbl) {
+      if (total > 1) {
+        node._aioBatchNav.style.display = "flex";
+        node._aioBatchIdxLbl.textContent = `${safeIdx + 1} / ${total}`;
+      } else {
+        node._aioBatchNav.style.display = "none";
+      }
+    }
+
+    const fin = fArr[safeIdx] || null;
+    const bef = bArr[safeIdx] || bArr[0] || null;
+    const aft = aArr[safeIdx] || aArr[0] || null;
+    applyPreviewImages(fin, bef, aft, saveToState);
+  };
+  node._aioApplyBatchView = applyBatchView;
+
+  node._aioSelectBatchIdx = (val, isDelta = false) => {
+    const cur = readState(node);
+    const fArr = Array.isArray(cur.batchFinImgs) && cur.batchFinImgs.length ? cur.batchFinImgs : (cur.lastFinImg ? [cur.lastFinImg] : []);
+    if (fArr.length <= 1) return;
+    const nextIdx = isDelta ? ((Number(cur.batchIdx) || 0) + val + fArr.length) % fArr.length : val;
+    writeState(node, {
+      batchIdx: nextIdx,
+      lastFinImg: fArr[nextIdx] || null,
+      lastBefImg: (cur.batchBefImgs && cur.batchBefImgs[nextIdx]) || cur.lastBefImg || null,
+      lastAftImg: (cur.batchAftImgs && cur.batchAftImgs[nextIdx]) || cur.lastAftImg || null,
+    });
+    applyBatchView(fArr, cur.batchBefImgs || [], cur.batchAftImgs || [], nextIdx, true);
+  };
+
+  node._aioApplyPreviewImages = (fin, bef, aft, saveToState = false) => {
+    const cur = readState(node);
+    const fList = Array.isArray(cur.batchFinImgs) && cur.batchFinImgs.length ? cur.batchFinImgs : (fin ? [fin] : []);
+    const bList = Array.isArray(cur.batchBefImgs) && cur.batchBefImgs.length ? cur.batchBefImgs : (bef ? [bef] : []);
+    const aList = Array.isArray(cur.batchAftImgs) && cur.batchAftImgs.length ? cur.batchAftImgs : (aft ? [aft] : []);
+    applyBatchView(fList, bList, aList, cur.batchIdx || 0, saveToState);
+  };
+
+  const savedSt = readState(node);
+  const sess = SESSION_IMGS.get(node.id);
+  const initFinList = sess?.finList?.length ? sess.finList : (savedSt.batchFinImgs?.length ? savedSt.batchFinImgs : (savedSt.lastFinImg ? [savedSt.lastFinImg] : []));
+  const initBefList = sess?.befList?.length ? sess.befList : (savedSt.batchBefImgs?.length ? savedSt.batchBefImgs : (savedSt.lastBefImg ? [savedSt.lastBefImg] : []));
+  const initAftList = sess?.aftList?.length ? sess.aftList : (savedSt.batchAftImgs?.length ? savedSt.batchAftImgs : (savedSt.lastAftImg ? [savedSt.lastAftImg] : []));
+  const initIdx = sess?.idx ?? savedSt.batchIdx ?? 0;
+  applyBatchView(initFinList, initBefList, initAftList, initIdx, false);
   node.onExecuted = (out) => {
     handleNodeOutput(out);
   };
