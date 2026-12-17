@@ -16,10 +16,30 @@ except Exception as _e_lay:
     _build_moss_layout = None
 
 try:
-    from .camera_3d_node import _describe_camera_space as _describe_moss_cam3d
+    from .camera.camera_semantics import describe_camera_space as _describe_moss_cam3d
 except Exception as _e_cam3d:
-    print(f"[MossImage(AIO)] Warning: camera_3d_node import skipped: {_e_cam3d}")
+    print(f"[MossImage(AIO)] Warning: camera module import skipped: {_e_cam3d}")
     _describe_moss_cam3d = None
+
+from .processing.film_grain import apply_film_grain as _apply_film_grain
+from .core.memory_manager import cleanup_after_execution as _cleanup_memory
+from .core.model_cache import (
+    build_model_cache_key as _build_model_cache_key,
+    get_cached_models as _get_cached_models,
+    set_cached_models as _set_cached_models,
+    clear_model_cache as _clear_model_cache,
+)
+from .core.architecture_detector import (
+    guess_clip_type_from_name as _guess_clip_type,
+    detect_architecture as _detect_architecture,
+)
+from .core.latent_factory import create_empty_latent as _create_empty_latent
+from .integrations.node_registry import (
+    resolve_node_class as _resolve_node_class,
+    invoke_node as _invoke_node,
+)
+from .integrations.seedvr2_adapter import run_seedvr2_upscale as _run_seedvr2_upscale
+from .integrations.llm_adapter import run_llm_text_generation as _run_llm_text_generation
 
 import os
 import gc
@@ -185,88 +205,6 @@ def _safe_list(folder_names):
     return sorted(out)
 
 
-def _cleanup_memory(clear_vram=False, clear_ram=False, hard_os_trim=False):
-    if clear_vram or clear_ram:
-        mm.unload_all_models()
-        mm.soft_empty_cache()
-        if torch.cuda.is_available():
-            try:
-                torch.cuda.empty_cache()
-                torch.cuda.ipc_collect()
-            except Exception:
-                pass
-    if clear_ram:
-        for _ in range(3):
-            gc.collect()
-        mm.soft_empty_cache()
-        if hard_os_trim and os.name == "nt":
-            try:
-                handle = ctypes.windll.kernel32.GetCurrentProcess()
-                ctypes.windll.psapi.EmptyWorkingSet(handle)
-                ctypes.windll.kernel32.SetProcessWorkingSetSize(handle, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
-            except Exception:
-                pass
-
-def _apply_film_grain(image: torch.Tensor, intensity: float, scale: float, temperature: float, vignette: float) -> torch.Tensor:
-    batch_size, height, width, _ = image.shape
-    result = torch.zeros_like(image)
-
-    def gen_perlin(shape, sc, octaves=4, persistence=0.5, lacunarity=2.0):
-        h, w = shape
-        noise = np.zeros(shape, dtype=np.float32)
-        vectors = np.array([[1, 1], [-1, 1], [1, -1], [-1, -1]], dtype=np.float32)
-        x = np.linspace(0, 1, w, endpoint=False, dtype=np.float32)
-        y = np.linspace(0, 1, h, endpoint=False, dtype=np.float32)
-        X0, Y0 = np.meshgrid(x, y)
-        for octave in range(octaves):
-            osc = max(1.0, float(sc)) * (lacunarity ** octave)
-            X, Y = X0 * osc, Y0 * osc
-            xf, yf = X - np.floor(X), Y - np.floor(Y)
-            u = xf * xf * (3.0 - 2.0 * xf)
-            v = yf * yf * (3.0 - 2.0 * yf)
-
-            def grad(dx, dy):
-                g = vectors[np.random.randint(0, 4, (h, w))]
-                return g[:, :, 0] * dx + g[:, :, 1] * dy
-
-            n00 = grad(xf, yf)
-            n01 = grad(xf, yf - 1.0)
-            n10 = grad(xf - 1.0, yf)
-            n11 = grad(xf - 1.0, yf - 1.0)
-            x1 = n00 + u * (n10 - n00)
-            x2 = n01 + u * (n11 - n01)
-            noise += (x1 + v * (x2 - x1)) * (persistence ** octave)
-        return noise / (1.0 - persistence ** octaves)
-
-    for b in range(batch_size):
-        img = image[b].cpu().numpy().astype(np.float32)
-        if intensity > 0:
-            noise = gen_perlin((height, width), scale)
-            nmin, nmax = float(np.min(noise)), float(np.max(noise))
-            if nmax > nmin:
-                noise = (noise - nmin) / (nmax - nmin)
-            noise = (noise * 2.0 - 1.0) * float(intensity)
-            img = np.clip(img + noise[:, :, np.newaxis], 0.0, 1.0)
-        if temperature != 0:
-            t = float(temperature) / 100.0
-            if t > 0:
-                img[:, :, 0] *= 1.0 + t
-                img[:, :, 1] *= 1.0 + t * 0.4
-            else:
-                img[:, :, 2] *= 1.0 - t
-            img = np.clip(img, 0.0, 1.0)
-        if vignette > 0:
-            xv = np.linspace(-1.0, 1.0, width, dtype=np.float32)
-            yv = np.linspace(-1.0, 1.0, height, dtype=np.float32)
-            Xv, Yv = np.meshgrid(xv, yv)
-            rad = np.sqrt(Xv ** 2 + Yv ** 2)
-            rmax = float(np.max(rad))
-            if rmax > 0:
-                rad = rad / rmax
-            vig = 1.0 - rad * float(np.clip(vignette, 0.0, 1.0))
-            img = np.clip(img * vig[..., np.newaxis], 0.0, 1.0)
-        result[b] = torch.from_numpy(img)
-    return result
 def _apply_slg_dit(model, double_layers="", single_layers="22", start_percent=0.0, end_percent=0.5):
     def skip(args, extra_args):
         return args
@@ -319,54 +257,6 @@ def _require_gguf():
     if gguf_core is None:
         raise RuntimeError("Модуль GGUF недоступен: установите библиотеку 'gguf' (pip install gguf).")
     return gguf_core
-
-
-def _find_node_cls(hints):
-    cache_key = tuple(hints)
-    if cache_key in _NODE_CLS_CACHE:
-        return _NODE_CLS_CACHE[cache_key]
-    mappings = getattr(nodes, "NODE_CLASS_MAPPINGS", {})
-    found = None
-    for h in hints:
-        if h in mappings:
-            found = mappings[h]
-            break
-    if found is None:
-        for k, cls in mappings.items():
-            kl = k.lower()
-            for h in hints:
-                if h.lower() in kl:
-                    found = cls
-                    break
-            if found is not None:
-                break
-    _NODE_CLS_CACHE[cache_key] = found
-    return found
-
-
-def _call_node(cls, **kwargs):
-    obj = cls()
-    fn = getattr(obj, cls.FUNCTION)
-    res = fn(**kwargs)
-    if isinstance(res, dict) and "result" in res:
-        return res["result"]
-    return res
-
-
-def _guess_clip_type(clip_name):
-    cn = (clip_name or "").lower()
-    if "qwen" in cn or "moss" in cn:
-        if hasattr(comfy.sd.CLIPType, "FLUX2"):
-            return "flux2"
-        if hasattr(comfy.sd.CLIPType, "QWEN_IMAGE"):
-            return "qwen_image"
-        return "lumina2"
-    if "flux" in cn or "t5" in cn:
-        return "flux"
-    if "sd3" in cn:
-        return "sd3"
-    return "stable_diffusion"
-
 
 def _build_save_prefix(st, actual_seed):
     parts = [st.get("savePrefix") or "ComfyUI"]
@@ -471,78 +361,6 @@ async def api_aio_stats(request):
     elif smi_rows:
         payload["devices"] = [{"name": r.get("name") or "GPU", "type": "cuda", "index": r.get("index"), "total": r.get("memTotal") or 0, "used": r.get("memUsed") or 0, "util": r.get("util"), "temp": r.get("temp"), "power": r.get("power")} for r in smi_rows]
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
-
-
-def _run_seedvr2_pipeline(proc_img, st, seed=1, fallback_vae=None):
-    svr_model_name = st.get("svrModel") or ""
-    svr_vae_name = st.get("svrVae") or ""
-    if not svr_model_name or svr_model_name in ("Auto / None", "None"):
-        raise ValueError("Выберите SeedVR2 Model в настройках SeedVR2!")
-    use_external_vae = bool(svr_vae_name and svr_vae_name not in ("Auto / None", "None", "Baked / Auto"))
-    if not use_external_vae and fallback_vae is None:
-        raise ValueError("Выберите SeedVR2 VAE в настройках SeedVR2!")
-
-    svr_scale = float(st.get("svrScale") or 2.0)
-    svr_tile = int(st.get("svrTile") or 512)
-    svr_color = st.get("svrColor") or "lab"
-
-    h_in, w_in = proc_img.shape[1], proc_img.shape[2]
-    new_w = max(16, int(round(w_in * svr_scale)))
-    new_h = max(16, int(round(h_in * svr_scale)))
-    resized_img = comfy.utils.common_upscale(
-        proc_img.movedim(-1, 1), new_w, new_h, "lanczos", "disabled"
-    ).movedim(1, -1)
-
-    prep_cls = _find_node_cls(["SeedVR2Preprocess", "Pre-Process SeedVR2", "SeedVR2Input"])
-    cond_cls = _find_node_cls(["SeedVR2Conditioning", "Apply SeedVR2", "SeedVR2Cond"])
-    post_cls = _find_node_cls(["SeedVR2PostProcessing", "Post-Process SeedVR2", "SeedVR2Post"])
-
-    if not (prep_cls and cond_cls and post_cls):
-        found_keys = [k for k in getattr(nodes, "NODE_CLASS_MAPPINGS", {}) if "seedvr" in k.lower()]
-        raise RuntimeError(f"Не найдены нативные узлы SeedVR2 в ядре ComfyUI. Доступные ключи: {found_keys}")
-
-    def _unwrap(r):
-        if hasattr(r, "args"):
-            r = r.args
-        if isinstance(r, dict) and "result" in r:
-            r = r["result"]
-        return r
-
-    prep_res = _unwrap(prep_cls.execute(resized_img) if hasattr(prep_cls, "execute") else _call_node(prep_cls, image=resized_img))
-    prep_img = prep_res[0] if isinstance(prep_res, (tuple, list)) else prep_res
-
-    if svr_model_name.lower().endswith(".gguf"):
-        svr_model = _require_gguf().load_gguf_unet(svr_model_name)
-    else:
-        svr_model = nodes.UNETLoader().load_unet(svr_model_name, "default")[0]
-
-    if use_external_vae:
-        svr_vae = nodes.VAELoader().load_vae(svr_vae_name)[0]
-    else:
-        svr_vae = fallback_vae
-
-    enc_res = _unwrap(nodes.VAEEncodeTiled().encode(svr_vae, prep_img, svr_tile, 128, 4096, 8))
-    svr_latent = enc_res[0] if isinstance(enc_res, (tuple, list)) else enc_res
-
-    c_res = _unwrap(cond_cls.execute(svr_model, svr_latent) if hasattr(cond_cls, "execute") else _call_node(cond_cls, model=svr_model, latent=svr_latent))
-    svr_pos, svr_neg = c_res[0], c_res[1]
-
-    sampled_res = _unwrap(nodes.common_ksampler(
-        svr_model, seed, 1, 1.0, "euler", "simple", svr_pos, svr_neg, svr_latent, denoise=1.0
-    ))
-    sampled_latent = sampled_res[0] if isinstance(sampled_res, (tuple, list)) else sampled_res
-
-    dec_res = _unwrap(nodes.VAEDecodeTiled().decode(svr_vae, sampled_latent, svr_tile, 128, 4096, 8))
-    dec_img = dec_res[0] if isinstance(dec_res, (tuple, list)) else dec_res
-
-    p_res = _unwrap(post_cls.execute(dec_img, resized_img, svr_color) if hasattr(post_cls, "execute") else _call_node(post_cls, image=dec_img, reference_image=resized_img, color_correction=svr_color))
-    post_img = p_res[0] if isinstance(p_res, (tuple, list)) else p_res
-    out_img = post_img[..., :3]
-
-    del svr_model
-    if use_external_vae:
-        del svr_vae
-    return out_img
 @PromptServer.instance.routes.post("/aio_studio/api/upscale_seedvr2")
 async def api_aio_upscale_seedvr2(request):
     try:
@@ -579,7 +397,12 @@ async def api_aio_upscale_seedvr2(request):
 
                     seed = int(st.get("seed") or random.randint(1, 2**53 - 1))
                     with torch.inference_mode():
-                        up_img = _run_seedvr2_pipeline(raw_img, st, seed=seed).detach()
+                        up_img = _run_seedvr2_upscale(
+                            raw_img,
+                            st,
+                            seed=seed,
+                            gguf_loader_fn=lambda m: _require_gguf().load_gguf_unet(m),
+                        ).detach()
 
                     if st.get("grainOn"):
                         up_img = _apply_film_grain(
@@ -588,6 +411,7 @@ async def api_aio_upscale_seedvr2(request):
                             float(st.get("grainScale") or 3.0),
                             float(st.get("grainTemp") or 0.0),
                             float(st.get("grainVignette") or 0.15),
+                            seed=seed,
                         )
 
                     after_files = _save_image_tensor(up_img, "aio_after", "PNG", mode="Preview")
@@ -657,72 +481,45 @@ async def api_aio_llm_enhance(request):
                         clip = nodes.CLIPLoader().load_clip(clip_name, ctype)[0]
                     except Exception:
                         clip = nodes.CLIPLoader().load_clip(clip_name, "stable_diffusion")[0]
+                try:
+                    ref_tensor = None
+                    if isinstance(ref_info, dict) and ref_info.get("filename"):
+                        r_path = _resolve_image_path(ref_info, default_type="input")
+                        if os.path.exists(r_path):
+                            pil_ref = Image.open(r_path).convert("RGB")
+                            arr_ref = np.array(pil_ref).astype(np.float32) / 255.0
+                            ref_tensor = torch.from_numpy(arr_ref)[None, ...]
 
-                if not hasattr(clip, "generate"):
-                    del clip
-                    raise RuntimeError(f"Выбранный CLIP ({clip_name}) не поддерживает генерацию текста (нужен LLM-энкодер вроде Qwen, Gemma или Llama).")
+                    default_sys = DEFAULT_IMAGE_LLM_SYSTEM_PROMPT
+                    if ref_tensor is not None:
+                        default_sys = (
+                            "You are an expert vision-to-prompt engineer for AI image generation. "
+                            "Analyze the attached reference image in thorough detail: describe the main subject, "
+                            "appearance, clothing, pose, facial expression, objects, background environment, "
+                            "lighting, color palette, camera angle, depth of field, and artistic/photographic style. "
+                            "If the user also wrote instructions in the prompt, apply those modifications to the scene. "
+                            "Output ONLY one continuous, rich, natural English prompt paragraph. "
+                            "No titles, no quotes, no markdown, no explanations."
+                        )
 
-                tgen_cls = _find_node_cls(["TextGenerateV2", "TextGenerate", "Generate Text"])
-                if not tgen_cls:
-                    import importlib
-                    tgen_mod = importlib.import_module("comfy_extras.nodes_llm")
-                    tgen_cls = getattr(tgen_mod, "TextGenerateV2", None)
-                if not tgen_cls:
-                    del clip
-                    raise RuntimeError("Не найден встроенный модуль TextGenerateV2 в ядре ComfyUI.")
+                    sys_prompt = (st.get("llmSystemPrompt") or "").strip() or default_sys
+                    user_text = raw_prompt if raw_prompt else "Describe this image in rich detail as an image generation prompt."
+                    max_len = int(st.get("llmMaxLen") or 320)
+                    temp = float(st.get("llmTemp") or 0.7)
+                    seed = int(st.get("seed") or random.randint(1, 2**31 - 1))
 
-                ref_tensor = None
-                if isinstance(ref_info, dict) and ref_info.get("filename"):
-                    r_path = _resolve_image_path(ref_info, default_type="input")
-                    if os.path.exists(r_path):
-                        pil_ref = Image.open(r_path).convert("RGB")
-                        arr_ref = np.array(pil_ref).astype(np.float32) / 255.0
-                        ref_tensor = torch.from_numpy(arr_ref)[None, ...]
-
-                default_sys = DEFAULT_IMAGE_LLM_SYSTEM_PROMPT
-                if ref_tensor is not None:
-                    default_sys = (
-                        "You are an expert vision-to-prompt engineer for AI image generation. "
-                        "Analyze the attached reference image in thorough detail: describe the main subject, "
-                        "appearance, clothing, pose, facial expression, objects, background environment, "
-                        "lighting, color palette, camera angle, depth of field, and artistic/photographic style. "
-                        "If the user also wrote instructions in the prompt, apply those modifications to the scene. "
-                        "Output ONLY one continuous, rich, natural English prompt paragraph. "
-                        "No titles, no quotes, no markdown, no explanations."
+                    out_text = _run_llm_text_generation(
+                        clip=clip,
+                        clip_name=clip_name,
+                        user_text=user_text,
+                        system_prompt=sys_prompt,
+                        max_length=max_len,
+                        temperature=temp,
+                        seed=seed,
+                        ref_tensor=ref_tensor,
                     )
-
-                sys_prompt = (st.get("llmSystemPrompt") or "").strip() or default_sys
-                user_text = raw_prompt if raw_prompt else "Describe this image in rich detail as an image generation prompt."
-                max_len = int(st.get("llmMaxLen") or 320)
-                temp = float(st.get("llmTemp") or 0.7)
-                seed = int(st.get("seed") or random.randint(1, 2**31 - 1))
-
-                sampling_mode = {
-                    "sampling_mode": "on",
-                    "temperature": temp,
-                    "top_k": 64,
-                    "top_p": 0.95,
-                    "min_p": 0.05,
-                    "repetition_penalty": 1.05,
-                    "presence_penalty": 0.0,
-                    "seed": seed,
-                }
-                exec_kwargs = dict(
-                    clip=clip,
-                    prompt=user_text,
-                    max_length=max_len,
-                    sampling_mode=sampling_mode,
-                    thinking=False,
-                    use_default_template=True,
-                    mtp="auto",
-                    system_prompt=sys_prompt,
-                )
-                if ref_tensor is not None:
-                    exec_kwargs["image"] = ref_tensor
-                res = tgen_cls.execute(**exec_kwargs)
-                args = res.args if hasattr(res, "args") else res
-                out_text = (args[0] if isinstance(args, (tuple, list)) else str(args)).strip()
-                del clip
+                finally:
+                    del clip
                 _cleanup_memory(bool(st.get("clearVram")), bool(st.get("clearRam")))
                 return out_text
 
@@ -738,6 +535,7 @@ async def api_aio_free_ram(request):
             return web.json_response({"ok": False, "error": "Очистка памяти недоступна во время активной генерации."}, status=409)
         def _free_worker():
             with _STUDIO_GPU_LOCK:
+                _clear_model_cache()
                 _cleanup_memory(True, True, hard_os_trim=True)
         await asyncio.to_thread(_free_worker)
         return web.json_response({"ok": True})
@@ -1002,80 +800,82 @@ class AllInOneStudio:
         is_gguf = bool(st.get("isGGUF"))
         clip_name = st.get("clip") or "None"
         vae_name = st.get("vae") or "Baked / Auto"
-
         if not model_name:
             raise ValueError("Выберите модель в левой колонке MossImage(AIO)!")
 
-        model, clip, vae = None, None, None
-        if is_gguf:
-            model = _require_gguf().load_gguf_unet(model_name)
-        else:
-            if model_name in folder_paths.get_filename_list("diffusion_models") or model_name in folder_paths.get_filename_list("unet"):
-                model = nodes.UNETLoader().load_unet(model_name, "default")[0]
-            else:
-                model, clip, vae = nodes.CheckpointLoaderSimple().load_checkpoint(model_name)
-
-        if clip_name and clip_name != "None":
-            ctype = _guess_clip_type(clip_name)
-            if clip_name.lower().endswith(".gguf"):
-                clip = _require_gguf().load_gguf_clip(clip_name, ctype)
-            else:
-                try:
-                    clip = nodes.CLIPLoader().load_clip(clip_name, ctype)[0]
-                except Exception:
-                    clip = nodes.CLIPLoader().load_clip(clip_name, "stable_diffusion")[0]
-
-        if vae_name and vae_name != "Baked / Auto":
-            vae = nodes.VAELoader().load_vae(vae_name)[0]
-
-        if clip is None or vae is None:
-            raise ValueError("Укажите CLIP и VAE в левой колонке MossImage(AIO)!")
-
-        lora_loader = nodes.LoraLoader()
         turbo = st.get("turboLora") or "None"
-        if turbo and turbo != "None" and st.get("turboLoraOn", True):
-            t_weight = float(st.get("turboLoraWeight") if st.get("turboLoraWeight") is not None else 1.0)
-            if t_weight != 0:
-                model, clip = lora_loader.load_lora(model, clip, turbo, t_weight, t_weight)
+        cache_key = _build_model_cache_key(st)
+        cached_bundle = _get_cached_models(cache_key)
 
-        for lr in st.get("loras") or list():
-            if lr.get("on") and lr.get("name") and lr.get("name") != "None":
-                w = float(lr.get("weight") or 1.0)
-                if w != 0:
-                    model, clip = lora_loader.load_lora(model, clip, lr["name"], w, w)
+        if cached_bundle is not None:
+            model, clip, vae = cached_bundle
+        else:
+            _clear_model_cache()
+            model, clip, vae = None, None, None
+            if is_gguf:
+                model = _require_gguf().load_gguf_unet(model_name)
+            else:
+                if model_name in folder_paths.get_filename_list("diffusion_models") or model_name in folder_paths.get_filename_list("unet"):
+                    model = nodes.UNETLoader().load_unet(model_name, "default")[0]
+                else:
+                    model, clip, vae = nodes.CheckpointLoaderSimple().load_checkpoint(model_name)
 
-        if st.get("slgOn"):
-            model = _apply_slg_dit(
-                model,
-                double_layers=str(st.get("slgDouble") or ""),
-                single_layers=str(st.get("slgSingle") or "22"),
-                start_percent=float(st.get("slgStart") if st.get("slgStart") is not None else 0.0),
-                end_percent=float(st.get("slgEnd") if st.get("slgEnd") is not None else 0.5),
-            )
+            if clip_name and clip_name != "None":
+                ctype = _guess_clip_type(clip_name)
+                if clip_name.lower().endswith(".gguf"):
+                    clip = _require_gguf().load_gguf_clip(clip_name, ctype)
+                else:
+                    try:
+                        clip = nodes.CLIPLoader().load_clip(clip_name, ctype)[0]
+                    except Exception:
+                        clip = nodes.CLIPLoader().load_clip(clip_name, "stable_diffusion")[0]
 
-        if not is_gguf:
-            mab_cls = _find_node_cls(["ModelAttentionBackend"])
-            if mab_cls:
-                try:
-                    mab_res = mab_cls.execute(model, "comfy kitchen attention") if hasattr(mab_cls, "execute") else _call_node(mab_cls, model=model, attention="comfy kitchen attention")
-                    if hasattr(mab_res, "args"):
-                        mab_res = mab_res.args
-                    model = mab_res[0] if isinstance(mab_res, (tuple, list)) else mab_res
-                except Exception:
-                    pass
+            if vae_name and vae_name != "Baked / Auto":
+                vae = nodes.VAELoader().load_vae(vae_name)[0]
 
-        if st.get("shiftOn"):
-            shift_val = float(st.get("shiftVal") if st.get("shiftVal") is not None else 5.0)
-            shift_sampling = st.get("shiftSampling") or "flow"
-            ms_cls = _find_node_cls(["ModelSamplingAuraFlow"])
-            if ms_cls:
-                try:
-                    ms_res = ms_cls.execute(model, shift_val, shift_sampling) if hasattr(ms_cls, "execute") else _call_node(ms_cls, model=model, shift=shift_val, sampling=shift_sampling)
-                except TypeError:
-                    ms_res = ms_cls.execute(model, shift_val) if hasattr(ms_cls, "execute") else _call_node(ms_cls, model=model, shift=shift_val)
-                if hasattr(ms_res, "args"):
-                    ms_res = ms_res.args
-                model = ms_res[0] if isinstance(ms_res, (tuple, list)) else ms_res
+            if clip is None or vae is None:
+                raise ValueError("Укажите CLIP и VAE в левой колонке MossImage(AIO)!")
+
+            lora_loader = nodes.LoraLoader()
+            if turbo and turbo != "None" and st.get("turboLoraOn", True):
+                t_weight = float(st.get("turboLoraWeight") if st.get("turboLoraWeight") is not None else 1.0)
+                if t_weight != 0:
+                    model, clip = lora_loader.load_lora(model, clip, turbo, t_weight, t_weight)
+
+            for lr in st.get("loras") or list():
+                if lr.get("on") and lr.get("name") and lr.get("name") != "None":
+                    w = float(lr.get("weight") or 1.0)
+                    if w != 0:
+                        model, clip = lora_loader.load_lora(model, clip, lr["name"], w, w)
+
+            if st.get("slgOn"):
+                model = _apply_slg_dit(
+                    model,
+                    double_layers=str(st.get("slgDouble") or ""),
+                    single_layers=str(st.get("slgSingle") or "22"),
+                    start_percent=float(st.get("slgStart") if st.get("slgStart") is not None else 0.0),
+                    end_percent=float(st.get("slgEnd") if st.get("slgEnd") is not None else 0.5),
+                )
+            if not is_gguf:
+                mab_spec = _resolve_node_class(["ModelAttentionBackend"])
+                if mab_spec:
+                    try:
+                        mab_res = _invoke_node(mab_spec, model, "comfy kitchen attention") if mab_spec.is_v3_execute else _invoke_node(mab_spec, model=model, attention="comfy kitchen attention")
+                        model = mab_res[0] if isinstance(mab_res, (tuple, list)) else mab_res
+                    except Exception:
+                        pass
+
+            if st.get("shiftOn"):
+                shift_val = float(st.get("shiftVal") if st.get("shiftVal") is not None else 5.0)
+                shift_sampling = st.get("shiftSampling") or "flow"
+                ms_spec = _resolve_node_class(["ModelSamplingAuraFlow"])
+                if ms_spec:
+                    try:
+                        ms_res = _invoke_node(ms_spec, model, shift_val, shift_sampling) if ms_spec.is_v3_execute else _invoke_node(ms_spec, model=model, shift=shift_val, sampling=shift_sampling)
+                    except TypeError:
+                        ms_res = _invoke_node(ms_spec, model, shift_val) if ms_spec.is_v3_execute else _invoke_node(ms_spec, model=model, shift=shift_val)
+                    model = ms_res[0] if isinstance(ms_res, (tuple, list)) else ms_res
+            _set_cached_models(cache_key, model, clip, vae)
 
         pos_text = (st.get("prompt") or "").strip()
         style_key = st.get("promptStyle") or ""
@@ -1117,38 +917,29 @@ class AllInOneStudio:
 
         layout_draft = st.get("layoutDraft")
         if st.get("layoutOn", True) and _build_moss_layout and isinstance(layout_draft, dict) and layout_draft.get("items"):
-            draft_copy = dict(layout_draft)
-            old_w = int(round(float(draft_copy.get("width") or width)))
-            old_h = int(round(float(draft_copy.get("height") or height)))
-            if (old_w != width or old_h != height) and old_w > 0 and old_h > 0:
-                sx, sy = width / float(old_w), height / float(old_h)
-                scaled_items = []
-                for it in draft_copy.get("items") or []:
-                    if isinstance(it, dict) and isinstance(it.get("bbox"), (list, tuple)) and len(it["bbox"]) == 4:
-                        bx = it["bbox"]
-                        it_copy = dict(it)
-                        it_copy["bbox"] = [int(round(float(bx[0]) * sx)), int(round(float(bx[1]) * sy)), int(round(float(bx[2]) * sx)), int(round(float(bx[3]) * sy))]
-                        scaled_items.append(it_copy)
-                draft_copy["items"] = scaled_items
-            draft_copy["width"] = width
-            draft_copy["height"] = height
-            draft_copy["summary_caption"] = pos_text
-            pos_text, _, _, _, lay_warns = _build_moss_layout(draft_copy, width=width, height=height, summary_caption=pos_text, clamp_bounds=True)
+            pos_text, _, _, _, lay_warns = _build_moss_layout(
+                layout_draft,
+                width=width,
+                height=height,
+                summary_caption=pos_text,
+                clamp_bounds=True,
+                auto_scale=True,
+            )
             if lay_warns:
                 print(f"[MossImage(AIO)] Layout warnings: {' | '.join(lay_warns)}")
 
         pos_cond = nodes.CLIPTextEncode().encode(clip, pos_text)[0]
         neg_cond = nodes.CLIPTextEncode().encode(clip, neg_text or "")[0]
         batch = int(st.get("batch") or 1)
-        if "flux2" in (vae_name or "").lower() or vae_name == "Baked / Auto":
-            if hasattr(nodes, "EmptyFlux2LatentImage"):
-                latent = nodes.EmptyFlux2LatentImage().generate(width, height, batch)[0]
-            else:
-                latent = {"samples": torch.zeros([batch, 32, height // 16, width // 16], device=mm.intermediate_device())}
-        elif "flux" in (vae_name or "").lower() or "qwen" in (clip_name or "").lower():
-            latent = {"samples": torch.zeros([batch, 16, height // 8, width // 8], device=mm.intermediate_device())}
-        else:
-            latent = nodes.EmptyLatentImage().generate(width, height, batch)[0]
+        arch_spec = _detect_architecture(
+            model=model,
+            clip=clip,
+            vae=vae,
+            model_name=model_name,
+            clip_name=clip_name,
+            vae_name=vae_name,
+        )
+        latent = _create_empty_latent(arch_spec, width, height, batch)
 
         if st.get("seedRandom"):
             seed = random.randint(1, 2**53 - 1)
@@ -1170,7 +961,13 @@ class AllInOneStudio:
         if st.get("seedvr2On"):
             svr_model_name = st.get("svrModel") or ""
             if svr_model_name and svr_model_name not in ("Auto / None", "None"):
-                proc_img = _run_seedvr2_pipeline(proc_img, st, seed=seed, fallback_vae=vae)
+                proc_img = _run_seedvr2_upscale(
+                    proc_img,
+                    st,
+                    seed=seed,
+                    fallback_vae=vae,
+                    gguf_loader_fn=lambda m: _require_gguf().load_gguf_unet(m),
+                )
             else:
                 print("[MossImage(AIO)] SeedVR2 включён, но не выбрана модель SeedVR2 Model — шаг пропущен.")
 
@@ -1181,6 +978,7 @@ class AllInOneStudio:
                 float(st.get("grainScale") or 3.0),
                 float(st.get("grainTemp") or 0.0),
                 float(st.get("grainVignette") or 0.15),
+                seed=seed,
             )
 
         if st.get("saveMeta", True):
@@ -1221,9 +1019,12 @@ class AllInOneStudio:
         # Используемый seed
         output_seed = seed
 
+        if st.get("clearVram") or st.get("clearRam"):
+            _clear_model_cache()
         _cleanup_memory(
-            bool(st.get("clearVram")),
-            bool(st.get("clearRam"))
+            clear_vram=bool(st.get("clearVram")),
+            clear_ram=bool(st.get("clearRam")),
+            keep_models=[output_model, output_clip, output_vae],
         )
 
         return {
