@@ -904,6 +904,7 @@ class AllInOneStudio:
         height = int(st.get("height") or 1024)
 
         neg_text = (st.get("negPrompt") or "").strip()
+        cam_directive = ""
         if st.get("cam3dOn") and _describe_moss_cam3d:
             c_yaw = float(st.get("cam3dYaw") if st.get("cam3dYaw") is not None else 25.0)
             c_pitch = float(st.get("cam3dPitch") if st.get("cam3dPitch") is not None else 15.0)
@@ -917,11 +918,58 @@ class AllInOneStudio:
 
         layout_draft = st.get("layoutDraft")
         if st.get("layoutOn", True) and _build_moss_layout and isinstance(layout_draft, dict) and layout_draft.get("items"):
+            raw_user_prompt = (st.get("prompt") or "").strip()
+            effective_draft = dict(layout_draft)
+            draft_w = int(round(float(effective_draft.get("width") or width)))
+            draft_h = int(round(float(effective_draft.get("height") or height)))
+
+            merged_items = []
+            has_full_bg = False
+            for it in (layout_draft.get("items") or []):
+                if not isinstance(it, dict):
+                    merged_items.append(it)
+                    continue
+                bx = it.get("bbox")
+                if isinstance(bx, (list, tuple)) and len(bx) == 4:
+                    try:
+                        bw = abs(float(bx[2]) - float(bx[0]))
+                        bh = abs(float(bx[3]) - float(bx[1]))
+                        if bw >= draft_w * 0.85 and bh >= draft_h * 0.85:
+                            has_full_bg = True
+                    except (TypeError, ValueError):
+                        pass
+
+                it_copy = dict(it)
+                if cam_directive and str(it_copy.get("label") or "").lower() in ("character", "object"):
+                    cap = str(it_copy.get("caption") or "").strip()
+                    it_copy["caption"] = f"{cap}, {cam_directive}" if cap else cam_directive
+                merged_items.append(it_copy)
+
+            if raw_user_prompt and not has_full_bg:
+                bg_caption = (
+                    f"detailed background environment and scenery: {raw_user_prompt}, {cam_directive}"
+                    if cam_directive
+                    else f"detailed background environment and scenery: {raw_user_prompt}"
+                )
+                merged_items.insert(0, {
+                    "id": "auto_bg_env",
+                    "label": "object",
+                    "caption": bg_caption,
+                    "bbox": list((0, 0, draft_w, draft_h)),
+                    "z_index": -100,
+                })
+
+            effective_draft["items"] = merged_items
+            layout_summary = (
+                f"{pos_text}. Scene environment and background: {raw_user_prompt}"
+                if (cam_directive and raw_user_prompt)
+                else pos_text
+            )
             pos_text, _, _, _, lay_warns = _build_moss_layout(
-                layout_draft,
+                effective_draft,
                 width=width,
                 height=height,
-                summary_caption=pos_text,
+                summary_caption=layout_summary,
                 clamp_bounds=True,
                 auto_scale=True,
             )
