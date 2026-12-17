@@ -889,8 +889,8 @@ class AllInOneStudio:
         for lr in (st.get("loras") or []):
             if lr.get("on") and lr.get("name") and lr.get("name") != "None":
                 active_loras.append(lr["name"])
-
         added_triggers = []
+        trig_str = ""
         low_prompt = pos_text.lower()
         for l_name in active_loras:
             for trig in _extract_lora_triggers(l_name):
@@ -923,6 +923,10 @@ class AllInOneStudio:
             draft_w = int(round(float(effective_draft.get("width") or width)))
             draft_h = int(round(float(effective_draft.get("height") or height)))
 
+            scene_modifiers = [m for m in (cam_directive, style_suffix, trig_str) if m]
+            mod_tail = ", ".join(scene_modifiers)
+            text_style_tail = ", ".join([m for m in (style_suffix, trig_str) if m])
+
             merged_items = []
             has_full_bg = False
             for it in (layout_draft.get("items") or []):
@@ -940,16 +944,20 @@ class AllInOneStudio:
                         pass
 
                 it_copy = dict(it)
-                if cam_directive and str(it_copy.get("label") or "").lower() in ("character", "object"):
-                    cap = str(it_copy.get("caption") or "").strip()
-                    it_copy["caption"] = f"{cap}, {cam_directive}" if cap else cam_directive
+                lbl = str(it_copy.get("label") or "").lower()
+                cap = str(it_copy.get("caption") or "").strip()
+                if lbl in ("character", "object") and mod_tail:
+                    it_copy["caption"] = f"{cap}, {mod_tail}" if cap else mod_tail
+                elif lbl == "text" and text_style_tail:
+                    it_copy["caption"] = f"{cap}, {text_style_tail}" if cap else text_style_tail
                 merged_items.append(it_copy)
 
-            if raw_user_prompt and not has_full_bg:
+            if (raw_user_prompt or mod_tail) and not has_full_bg:
+                bg_base = raw_user_prompt if raw_user_prompt else "full scene background"
                 bg_caption = (
-                    f"detailed background environment and scenery: {raw_user_prompt}, {cam_directive}"
-                    if cam_directive
-                    else f"detailed background environment and scenery: {raw_user_prompt}"
+                    f"detailed background environment and scenery: {bg_base}, {mod_tail}"
+                    if mod_tail
+                    else f"detailed background environment and scenery: {bg_base}"
                 )
                 merged_items.insert(0, {
                     "id": "auto_bg_env",
