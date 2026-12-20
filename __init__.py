@@ -503,7 +503,16 @@ async def api_aio_llm_enhance(request):
                         )
 
                     sys_prompt = (st.get("llmSystemPrompt") or "").strip() or default_sys
+                    llm_style_key = st.get("promptStyle") or ""
+                    llm_style_desc = AIO_STYLE_PROMPTS.get(llm_style_key, "")
+                    if llm_style_desc and not (st.get("llmSystemPrompt") or "").strip():
+                        sys_prompt += (
+                            f" IMPORTANT TARGET STYLE: Adapt all visual descriptions, medium, lighting, "
+                            f"and artistic rendering strictly to match this style: {llm_style_desc}. "
+                            f"Do NOT add camera lens specs or bokeh if the style is non-photographic."
+                        )
                     user_text = raw_prompt if raw_prompt else "Describe this image in rich detail as an image generation prompt."
+
                     max_len = int(st.get("llmMaxLen") or 320)
                     temp = float(st.get("llmTemp") or 0.7)
                     seed = int(st.get("seed") or random.randint(1, 2**31 - 1))
@@ -741,7 +750,68 @@ AIO_STYLE_PROMPTS = {
     "blueprint": "technical engineering blueprint schematic, crisp white architectural drafting lines on deep Prussian blue paper, grid measurements, cross-section annotations",
 }
 
+_PHOTO_STYLE_KEYS = {
+    "iphone", "realism", "dramatic", "cinematic", "noir", "bw",
+    "lowkey", "highkey", "macro", "fisheye", "tiltshift",
+    "doubleexp", "polaroid", "studio", "neon", "vhs",
+}
+_RE_PHOTO_CLUTTER = re.compile(
+    r"\b(?:"
+    r"shot\s+(?:with|on)\s+(?:a\s+)?\d+mm(?:\s+lens)?|"
+    r"f/\d+(?:\.\d+)?|"
+    r"(?:shallow\s+|creamy\s+|soft\s+)?depth\s+of\s+field|"
+    r"(?:soft\s+|creamy\s+)?bokeh|"
+    r"(?:authentic\s+)?kodak\s+portra(?:\s+\d+)?(?:\s+film\s+grain)?|"
+    r"(?:fine\s+|subtle\s+|analog\s+)?film\s+grain|"
+    r"(?:candid,\s*)?(?:natural\s+)?(?:raw\s+)?(?:unedited\s+)?(?:\d+mm\s+)?(?:film\s+)?photograph(?:y|s)?(?:\s+of)?|"
+    r"raw\s+unedited\s+documentary\s+snapshot(?:\s+aesthetic)?|"
+    r"documentary\s+snapshot(?:\s+aesthetic)?|"
+    r"realistic\s+pores(?:\s+and)?|"
+    r"photorealistic|hyperrealistic|ultra[-\s]?realistic|raw\s+photo|"
+    r"dslr|\d+mm\s+lens|\d+mm\s+film|"
+    r"cinematic\s+atmosphere|octane\s+render|unreal\s+engine|3d\s+render"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_RE_ART_CLUTTER = re.compile(
+    r"\b(?:anime(?:\s+style)?|cartoon|2d\s+illustration|cel[-\s]?shaded|oil\s+painting|"
+    r"watercolor|pencil\s+sketch|pixel\s+art|3d\s+render|octane\s+render|cgi|comic\s+book)\b",
+    re.IGNORECASE,
+)
+
+_RE_STUDIO_CLUTTER = re.compile(
+    r"\b(?:dslr|studio\s+lighting|softbox|85mm\s+f/1\.4|professional\s+commercial\s+studio)\b",
+    re.IGNORECASE,
+)
+
+
+def _apply_style_to_prompt(base_prompt: str, style_key: str):
+    style_suffix = AIO_STYLE_PROMPTS.get(style_key, "")
+    clean = (base_prompt or "").strip()
+    if not style_suffix:
+        return clean, "", ""
+
+    if style_key in _PHOTO_STYLE_KEYS:
+        clean = _RE_ART_CLUTTER.sub("", clean)
+        if style_key == "iphone":
+            clean = _RE_STUDIO_CLUTTER.sub("", clean)
+        style_neg = "anime, cartoon, 2d illustration, oil painting, watercolor, sketch, 3d render, cgi"
+    else:
+        clean = _RE_PHOTO_CLUTTER.sub("", clean)
+        style_neg = "photorealistic, raw photo, dslr, 85mm lens, bokeh, depth of field, 3d render"
+
+    clean = re.sub(r"\s*,\s*(?:,\s*)+", ", ", clean)
+    clean = re.sub(r"\s{2,}", " ", clean).strip(" ,.")
+
+    if not clean:
+        styled = style_suffix
+    else:
+        styled = f"Style: {style_suffix}. {clean}. Medium and artistic technique: {style_suffix}."
+    return styled, style_suffix, style_neg
+
 class AllInOneStudio:
+
     @classmethod
     def INPUT_TYPES(cls):
         return {
@@ -879,9 +949,7 @@ class AllInOneStudio:
 
         pos_text = (st.get("prompt") or "").strip()
         style_key = st.get("promptStyle") or ""
-        style_suffix = AIO_STYLE_PROMPTS.get(style_key, "")
-        if style_suffix:
-            pos_text = f"{pos_text}, {style_suffix}" if pos_text else style_suffix
+        pos_text, style_suffix, style_neg = _apply_style_to_prompt(pos_text, style_key)
 
         active_loras = []
         if turbo and turbo != "None" and st.get("turboLoraOn", True):
@@ -904,6 +972,9 @@ class AllInOneStudio:
         height = int(st.get("height") or 1024)
 
         neg_text = (st.get("negPrompt") or "").strip()
+        if style_neg:
+            neg_text = f"{neg_text}, {style_neg}" if neg_text else style_neg
+
         cam_directive = ""
         if st.get("cam3dOn") and _describe_moss_cam3d:
             c_yaw = float(st.get("cam3dYaw") if st.get("cam3dYaw") is not None else 25.0)
